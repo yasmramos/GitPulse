@@ -144,6 +144,8 @@ fun RepoDetailScreen(
   onBackClick: () -> Unit
 ) {
   val token by settingsRepository.token.collectAsStateWithLifecycle()
+  val codeFontScale by settingsRepository.codeFontScale.collectAsStateWithLifecycle()
+  val codeWordWrap by settingsRepository.codeWordWrap.collectAsStateWithLifecycle()
   val hasToken = token.isNotBlank()
 
   var repo by remember { mutableStateOf<GitHubRepo?>(null) }
@@ -1252,6 +1254,8 @@ fun RepoDetailScreen(
       repoName = repoName,
       branch = selectedBranch,
       apiService = apiService,
+      codeFontSizeSp = codeFontScale.spSize,
+      wordWrap = codeWordWrap,
       onFileCommitted = { newContent, newSha ->
         viewingFileContent = newContent
         viewingFileSha = newSha

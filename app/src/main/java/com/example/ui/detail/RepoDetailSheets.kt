@@ -88,6 +88,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.ai.AiRepository
@@ -128,6 +129,8 @@ fun CodeViewerSheet(
   repoName: String = "",
   branch: String = "",
   apiService: GitHubApiService? = null,
+  codeFontSizeSp: Int = 13,
+  wordWrap: Boolean = false,
   onFileCommitted: (newContent: String, newSha: String?) -> Unit = { _, _ -> },
   onFileDeleted: () -> Unit = {},
   onSelectSibling: (GitHubContentItem) -> Unit = {},
@@ -586,7 +589,7 @@ fun CodeViewerSheet(
             LazyColumn(
               state = listState,
               contentPadding = PaddingValues(12.dp),
-              modifier = Modifier.horizontalScroll(horizontalScroll)
+              modifier = if (wordWrap) Modifier.fillMaxWidth() else Modifier.horizontalScroll(horizontalScroll)
             ) {
               itemsIndexed(lines, key = { idx, _ -> idx }) { idx, line ->
                 val isActiveLine = idx == activeMatchLine
@@ -603,15 +606,19 @@ fun CodeViewerSheet(
                   Text(
                     text = "${idx + 1}".padStart(4, ' '),
                     fontFamily = JetBrainsMonoFontFamily,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = codeFontSizeSp.sp),
                     color = if (isActiveLine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                   )
                   Spacer(modifier = Modifier.width(10.dp))
                   Text(
                     text = highlighted,
                     fontFamily = JetBrainsMonoFontFamily,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = syntaxColors.default
+                    style = MaterialTheme.typography.labelSmall.copy(
+                      fontSize = codeFontSizeSp.sp,
+                      lineHeight = (codeFontSizeSp + 5).sp
+                    ),
+                    color = syntaxColors.default,
+                    softWrap = wordWrap
                   )
                 }
               }

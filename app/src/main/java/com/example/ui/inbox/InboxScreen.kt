@@ -106,7 +106,7 @@ fun InboxScreen(
   var selectedSection by rememberSaveable {
     mutableStateOf(if (hasToken) InboxSection.NOTIFICATIONS else InboxSection.TRENDING)
   }
-  var showAllNotifications by remember { mutableStateOf(false) }
+  var showAllNotifications by remember { mutableStateOf(settingsRepository.inboxDefaultAll.value) }
   var reasonFilter by remember { mutableStateOf("all") }
 
   var notifications by remember { mutableStateOf<List<GitHubNotification>>(emptyList()) }

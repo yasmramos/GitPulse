@@ -29,4 +29,20 @@ class ReadmeCache(context: Context) {
   } catch (_: Exception) {
     null
   }
+
+  fun stats(): Pair<Int, Long> = try {
+    val files = dir.listFiles()?.filter { it.isFile }.orEmpty()
+    files.size to files.sumOf { it.length() }
+  } catch (_: Exception) {
+    0 to 0L
+  }
+
+  fun clear(): Int = try {
+    val files = dir.listFiles()?.filter { it.isFile }.orEmpty()
+    var count = 0
+    files.forEach { if (it.delete()) count++ }
+    count
+  } catch (_: Exception) {
+    0
+  }
 }

@@ -133,4 +133,11 @@
     <string name="edit_release">Editar release</string>
     <string name="delete_release">Eliminar release</string>
     <string name="saved_accounts">Cuentas guardadas</string>
+    <string name="settings_account_github">Cuenta de GitHub</string>
+    <string name="settings_emails">Correos electrónicos</string>
+    <string name="settings_ssh_gpg">Claves SSH y GPG</string>
+    <string name="settings_blocked_users">Usuarios bloqueados</string>
+    <string name="settings_start_tab">Pestaña inicial</string>
+    <string name="settings_code_prefs">Visor y editor de código</string>
+    <string name="settings_storage_cache">Caché y datos locales</string>
 </resources>

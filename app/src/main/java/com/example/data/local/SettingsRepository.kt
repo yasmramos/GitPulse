@@ -16,6 +16,28 @@ enum class ThemeMode(val key: String) {
   }
 }
 
+enum class StartTab(val key: String) {
+  HOME("home"),
+  INBOX("inbox"),
+  EXPLORE("explore");
+
+  companion object {
+    fun fromKey(key: String?): StartTab =
+      entries.firstOrNull { it.key == key } ?: HOME
+  }
+}
+
+enum class CodeFontScale(val key: String, val spSize: Int) {
+  COMPACT("compact", 11),
+  NORMAL("normal", 13),
+  LARGE("large", 15);
+
+  companion object {
+    fun fromKey(key: String?): CodeFontScale =
+      entries.firstOrNull { it.key == key } ?: NORMAL
+  }
+}
+
 data class SavedAccount(
   val label: String,
   val token: String
@@ -34,6 +56,22 @@ class SettingsRepository(context: Context) {
     ThemeMode.fromKey(prefs.getString(KEY_THEME_MODE, ThemeMode.DARK.key))
   )
   val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
+
+  private val _startTab = MutableStateFlow(
+    StartTab.fromKey(prefs.getString(KEY_START_TAB, StartTab.HOME.key))
+  )
+  val startTab: StateFlow<StartTab> = _startTab.asStateFlow()
+
+  private val _codeFontScale = MutableStateFlow(
+    CodeFontScale.fromKey(prefs.getString(KEY_CODE_FONT_SCALE, CodeFontScale.NORMAL.key))
+  )
+  val codeFontScale: StateFlow<CodeFontScale> = _codeFontScale.asStateFlow()
+
+  private val _codeWordWrap = MutableStateFlow(prefs.getBoolean(KEY_CODE_WORD_WRAP, false))
+  val codeWordWrap: StateFlow<Boolean> = _codeWordWrap.asStateFlow()
+
+  private val _inboxDefaultAll = MutableStateFlow(prefs.getBoolean(KEY_INBOX_DEFAULT_ALL, false))
+  val inboxDefaultAll: StateFlow<Boolean> = _inboxDefaultAll.asStateFlow()
 
   private val _recentSearches = MutableStateFlow(loadList(KEY_RECENT_SEARCHES))
   val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
@@ -67,6 +105,26 @@ class SettingsRepository(context: Context) {
     _themeMode.value = mode
   }
 
+  fun setStartTab(tab: StartTab) {
+    prefs.edit().putString(KEY_START_TAB, tab.key).apply()
+    _startTab.value = tab
+  }
+
+  fun setCodeFontScale(scale: CodeFontScale) {
+    prefs.edit().putString(KEY_CODE_FONT_SCALE, scale.key).apply()
+    _codeFontScale.value = scale
+  }
+
+  fun setCodeWordWrap(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_CODE_WORD_WRAP, enabled).apply()
+    _codeWordWrap.value = enabled
+  }
+
+  fun setInboxDefaultAll(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_INBOX_DEFAULT_ALL, enabled).apply()
+    _inboxDefaultAll.value = enabled
+  }
+
   fun addRecentSearch(query: String) {
     val clean = query.trim()
     if (clean.length < 2) return
@@ -75,6 +133,11 @@ class SettingsRepository(context: Context) {
     }).take(6)
     prefs.edit().putString(KEY_RECENT_SEARCHES, updated.joinToString(SEPARATOR)).apply()
     _recentSearches.value = updated
+  }
+
+  fun clearRecentSearches() {
+    prefs.edit().remove(KEY_RECENT_SEARCHES).apply()
+    _recentSearches.value = emptyList()
   }
 
   fun addRecentRepo(fullName: String) {
@@ -150,6 +213,10 @@ class SettingsRepository(context: Context) {
     private const val PREFS_NAME = "gitpulse_settings"
     private const val KEY_GITHUB_PAT = "github_pat"
     private const val KEY_THEME_MODE = "theme_mode"
+    private const val KEY_START_TAB = "start_tab"
+    private const val KEY_CODE_FONT_SCALE = "code_font_scale"
+    private const val KEY_CODE_WORD_WRAP = "code_word_wrap"
+    private const val KEY_INBOX_DEFAULT_ALL = "inbox_default_all"
     private const val KEY_RECENT_SEARCHES = "recent_searches"
     private const val KEY_RECENT_REPOS = "recent_repos"
     private const val KEY_NOTIFICATIONS_ENABLED = "bg_notifications_enabled"

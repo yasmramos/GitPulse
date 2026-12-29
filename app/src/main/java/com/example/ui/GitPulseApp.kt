@@ -49,6 +49,7 @@ import com.example.data.ai.FirebaseAiRepository
 import com.example.data.local.BookmarkDatabase
 import com.example.data.local.BookmarkEntity
 import com.example.data.local.SettingsRepository
+import com.example.data.local.StartTab
 import com.example.data.model.GitHubRepo
 import com.example.data.remote.GitHubApiService
 import com.example.ui.ai.AiHubScreen
@@ -191,9 +192,16 @@ fun GitPulseApp(
           }
         }
       ) { innerPadding ->
+        val initialDestination = remember {
+          when (settingsRepository.startTab.value) {
+            StartTab.HOME -> Screen.Home.route
+            StartTab.INBOX -> Screen.Inbox.route
+            StartTab.EXPLORE -> Screen.Explore.route
+          }
+        }
         NavHost(
           navController = navController,
-          startDestination = Screen.Home.route,
+          startDestination = initialDestination,
           modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding())
         ) {
       composable(Screen.Home.route) {

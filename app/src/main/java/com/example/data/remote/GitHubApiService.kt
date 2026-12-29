@@ -13,8 +13,10 @@ import com.example.data.model.CreateReactionRequest
 import com.example.data.model.CreateRefRequest
 import com.example.data.model.CreateReleaseRequest
 import com.example.data.model.CreateRepoRequest
+import com.example.data.model.CreateSshKeyRequest
 import com.example.data.model.DeleteFileRequest
 import com.example.data.model.DispatchWorkflowRequest
+import com.example.data.model.EmailsPayloadRequest
 import com.example.data.model.GitHubBranch
 import com.example.data.model.GitHubCheckRunsResponse
 import com.example.data.model.GitHubCodeSearchResponse
@@ -25,8 +27,10 @@ import com.example.data.model.GitHubCompareResponse
 import com.example.data.model.GitHubContentItem
 import com.example.data.model.GitHubContributor
 import com.example.data.model.GitHubDependabotAlert
+import com.example.data.model.GitHubEmail
 import com.example.data.model.GitHubEvent
 import com.example.data.model.GitHubGist
+import com.example.data.model.GitHubGpgKey
 import com.example.data.model.GitHubIssue
 import com.example.data.model.GitHubIssueComment
 import com.example.data.model.GitHubIssueSearchResponse
@@ -40,6 +44,7 @@ import com.example.data.model.GitHubPullReviewComment
 import com.example.data.model.GitHubReaction
 import com.example.data.model.GitHubRelease
 import com.example.data.model.GitHubRepo
+import com.example.data.model.GitHubSshKey
 import com.example.data.model.GitHubUser
 import com.example.data.model.GitHubWorkflowJobsResponse
 import com.example.data.model.GitHubWorkflowRunsResponse
@@ -55,6 +60,7 @@ import com.example.data.model.RepoSearchResponse
 import com.example.data.model.RequestReviewersRequest
 import com.example.data.model.SetLabelsRequest
 import com.example.data.model.SubscriptionResponse
+import com.example.data.model.UpdateEmailVisibilityRequest
 import com.example.data.model.UpdateFileRequest
 import com.example.data.model.UpdateFileResponse
 import com.example.data.model.UpdateGistRequest
@@ -792,11 +798,70 @@ interface GitHubApiService {
     @Path("issue_number") issueNumber: Int
   ): Response<Unit>
 
-  // Edit Authenticated User Profile
+  // Edit Authenticated User Profile & Account Settings
+  @GET("user")
+  suspend fun getAuthenticatedUserResponse(): Response<GitHubUser>
+
   @PATCH("user")
   suspend fun updateAuthenticatedUser(
     @Body request: UpdateProfileRequest
   ): GitHubUser
+
+  // Emails
+  @GET("user/emails")
+  suspend fun getUserEmails(): List<GitHubEmail>
+
+  @POST("user/emails")
+  suspend fun addUserEmails(
+    @Body request: EmailsPayloadRequest
+  ): List<GitHubEmail>
+
+  @HTTP(method = "DELETE", path = "user/emails", hasBody = true)
+  suspend fun deleteUserEmails(
+    @Body request: EmailsPayloadRequest
+  ): Response<Unit>
+
+  @PATCH("user/email/visibility")
+  suspend fun updateEmailVisibility(
+    @Body request: UpdateEmailVisibilityRequest
+  ): List<GitHubEmail>
+
+  // SSH Keys
+  @GET("user/keys")
+  suspend fun getUserSshKeys(): List<GitHubSshKey>
+
+  @POST("user/keys")
+  suspend fun createUserSshKey(
+    @Body request: CreateSshKeyRequest
+  ): GitHubSshKey
+
+  @DELETE("user/keys/{key_id}")
+  suspend fun deleteUserSshKey(
+    @Path("key_id") keyId: Long
+  ): Response<Unit>
+
+  // GPG Keys
+  @GET("user/gpg_keys")
+  suspend fun getUserGpgKeys(): List<GitHubGpgKey>
+
+  @DELETE("user/gpg_keys/{gpg_key_id}")
+  suspend fun deleteUserGpgKey(
+    @Path("gpg_key_id") keyId: Long
+  ): Response<Unit>
+
+  // Blocked Users
+  @GET("user/blocks")
+  suspend fun getBlockedUsers(): List<GitHubUser>
+
+  @PUT("user/blocks/{username}")
+  suspend fun blockUser(
+    @Path("username") username: String
+  ): Response<Unit>
+
+  @DELETE("user/blocks/{username}")
+  suspend fun unblockUser(
+    @Path("username") username: String
+  ): Response<Unit>
 
   companion object {
     private const val BASE_URL = "https://api.github.com/"

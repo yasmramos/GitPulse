@@ -6,6 +6,8 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,12 +22,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.SettingsBrightness
@@ -54,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -64,10 +76,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.local.CodeFontScale
+import com.example.data.local.ReadmeCache
 import com.example.data.local.SettingsRepository
+import com.example.data.local.StartTab
 import com.example.data.local.ThemeMode
 import com.example.data.model.GitHubUser
-import com.example.data.model.RateLimitBucket
+import com.example.data.model.RateLimitResources
 import com.example.data.remote.GitHubApiService
 import com.example.data.util.GitHubFormatters
 import com.example.notifications.NotificationsScheduler
@@ -81,19 +96,35 @@ fun SettingsScreen(
   onUserClick: (String) -> Unit
 ) {
   val context = LocalContext.current
+  val readmeCache = remember(context) { ReadmeCache(context) }
+
   val savedToken by settingsRepository.token.collectAsStateWithLifecycle()
   val savedAccounts by settingsRepository.savedAccounts.collectAsStateWithLifecycle()
   val themeMode by settingsRepository.themeMode.collectAsStateWithLifecycle()
+  val startTab by settingsRepository.startTab.collectAsStateWithLifecycle()
+  val codeFontScale by settingsRepository.codeFontScale.collectAsStateWithLifecycle()
+  val codeWordWrap by settingsRepository.codeWordWrap.collectAsStateWithLifecycle()
+  val inboxDefaultAll by settingsRepository.inboxDefaultAll.collectAsStateWithLifecycle()
   val alertsEnabled by settingsRepository.notificationsEnabled.collectAsStateWithLifecycle()
+  val recentSearches by settingsRepository.recentSearches.collectAsStateWithLifecycle()
+  val recentRepos by settingsRepository.recentRepos.collectAsStateWithLifecycle()
 
   var tokenInput by remember(savedToken) { mutableStateOf(savedToken) }
   var showToken by remember { mutableStateOf(false) }
   var isVerifying by remember { mutableStateOf(false) }
   var isCheckingAlerts by remember { mutableStateOf(false) }
   var connectedUser by remember { mutableStateOf<GitHubUser?>(null) }
-  var rateLimit by remember { mutableStateOf<RateLimitBucket?>(null) }
+  var oauthScopes by remember { mutableStateOf<String?>(null) }
+  var rateLimits by remember { mutableStateOf<RateLimitResources?>(null) }
   var statusMessage by remember { mutableStateOf<String?>(null) }
   var isError by remember { mutableStateOf(false) }
+
+  var cacheStats by remember { mutableStateOf(readmeCache.stats()) }
+  var showEditProfileDialog by remember { mutableStateOf(false) }
+  var showEmailsDialog by remember { mutableStateOf(false) }
+  var showSshGpgDialog by remember { mutableStateOf(false) }
+  var showBlockedUsersDialog by remember { mutableStateOf(false) }
+
   val coroutineScope = rememberCoroutineScope()
 
   val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -116,17 +147,25 @@ fun SettingsScreen(
       isError = false
       try {
         val limits = apiService.getRateLimit()
-        rateLimit = limits.resources?.core
+        rateLimits = limits.resources
         if (settingsRepository.currentToken().isNotEmpty()) {
-          val me = apiService.getAuthenticatedUser()
-          connectedUser = me
-          settingsRepository.saveAccount("@${me.login}", settingsRepository.currentToken())
-          statusMessage = "Conectado como @${me.login}"
+          val resp = apiService.getAuthenticatedUserResponse()
+          if (resp.isSuccessful && resp.body() != null) {
+            val me = resp.body()!!
+            connectedUser = me
+            oauthScopes = resp.headers()["X-OAuth-Scopes"]?.takeIf { it.isNotBlank() }
+            settingsRepository.saveAccount("@${me.login}", settingsRepository.currentToken())
+            statusMessage = "Conectado como @${me.login}"
+          } else {
+            throw IllegalStateException("Error HTTP ${resp.code()}")
+          }
         } else {
           connectedUser = null
+          oauthScopes = null
         }
       } catch (e: Exception) {
         connectedUser = null
+        oauthScopes = null
         isError = true
         statusMessage = GitHubFormatters.errorMessageSpanish(e)
       } finally {
@@ -151,7 +190,7 @@ fun SettingsScreen(
         .padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-      // Theme Selector Card
+      // Theme & Start Tab Card
       Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -165,7 +204,9 @@ fun SettingsScreen(
           )
           Spacer(modifier = Modifier.height(10.dp))
           Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
           ) {
             listOf(
@@ -181,6 +222,39 @@ fun SettingsScreen(
                 },
                 label = { Text(stringResource(labelRes)) },
                 modifier = Modifier.testTag("theme_chip_${mode.key}")
+              )
+            }
+          }
+
+          Spacer(modifier = Modifier.height(12.dp))
+          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+          Spacer(modifier = Modifier.height(10.dp))
+
+          Text(
+            text = stringResource(R.string.settings_start_tab),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold
+          )
+          Spacer(modifier = Modifier.height(6.dp))
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            listOf(
+              StartTab.HOME to R.string.nav_home,
+              StartTab.INBOX to R.string.nav_inbox,
+              StartTab.EXPLORE to R.string.nav_explore
+            ).forEach { (tab, labelRes) ->
+              FilterChip(
+                selected = startTab == tab,
+                onClick = {
+                  settingsRepository.setStartTab(tab)
+                  Toast.makeText(context, "Se aplicará al abrir la app", Toast.LENGTH_SHORT).show()
+                },
+                label = { Text(stringResource(labelRes)) },
+                modifier = Modifier.testTag("start_tab_${tab.key}")
               )
             }
           }
@@ -257,12 +331,28 @@ fun SettingsScreen(
             }
           }
 
-          rateLimit?.let { bucket ->
+          rateLimits?.let { res ->
             Spacer(modifier = Modifier.height(10.dp))
+            res.core?.let { bucket ->
+              Text(
+                text = "Cuota Core: ${bucket.remaining} / ${bucket.limit} restantes",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+            res.search?.let { searchBucket ->
+              Text(
+                text = "Cuota Búsqueda: ${searchBucket.remaining} / ${searchBucket.limit} por minuto",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+          }
+          oauthScopes?.let { scopes ->
             Text(
-              text = "Cuota de API: ${bucket.remaining} / ${bucket.limit} peticiones restantes",
+              text = "Permisos del token: $scopes",
               style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant
+              color = MaterialTheme.colorScheme.primary
             )
           }
 
@@ -316,6 +406,7 @@ fun SettingsScreen(
                 tokenInput = ""
                 settingsRepository.clearToken()
                 connectedUser = null
+                oauthScopes = null
                 refreshQuotaAndUser()
               },
               modifier = Modifier
@@ -383,13 +474,137 @@ fun SettingsScreen(
         }
       }
 
-      // Background Notifications Alerts Card
+      // GitHub Web Account Settings Card (Profile, Emails, SSH/GPG, Blocked users)
+      if (connectedUser != null) {
+        Card(
+          modifier = Modifier.fillMaxWidth(),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+          Column(modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Icon(
+                Icons.Default.ManageAccounts,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+              )
+              Spacer(modifier = Modifier.width(8.dp))
+              Text(
+                text = stringResource(R.string.settings_account_github),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+              )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+
+            SettingsNavRow(
+              icon = Icons.Default.Edit,
+              title = stringResource(R.string.edit_profile),
+              subtitle = "Nombre, biografía, empresa, ubicación y web",
+              testTag = "settings_edit_profile_row",
+              onClick = { showEditProfileDialog = true }
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            SettingsNavRow(
+              icon = Icons.Default.Email,
+              title = stringResource(R.string.settings_emails),
+              subtitle = "Añadir/eliminar correos y privacidad del correo",
+              testTag = "settings_emails_row",
+              onClick = { showEmailsDialog = true }
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            SettingsNavRow(
+              icon = Icons.Default.VpnKey,
+              title = stringResource(R.string.settings_ssh_gpg),
+              subtitle = "Gestionar claves públicas SSH y GPG",
+              testTag = "settings_ssh_gpg_row",
+              onClick = { showSshGpgDialog = true }
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            SettingsNavRow(
+              icon = Icons.Default.Block,
+              title = stringResource(R.string.settings_blocked_users),
+              subtitle = "Ver, bloquear o desbloquear cuentas",
+              testTag = "settings_blocked_users_row",
+              onClick = { showBlockedUsersDialog = true }
+            )
+          }
+        }
+      }
+
+      // Code Viewer & Editor Preferences Card
       Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
       ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Code, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              text = stringResource(R.string.settings_code_prefs),
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.Bold
+            )
+          }
+          Text(
+            text = "Tamaño de texto del código",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            listOf(
+              CodeFontScale.COMPACT to "Compacto",
+              CodeFontScale.NORMAL to "Normal",
+              CodeFontScale.LARGE to "Grande"
+            ).forEach { (scale, label) ->
+              FilterChip(
+                selected = codeFontScale == scale,
+                onClick = { settingsRepository.setCodeFontScale(scale) },
+                label = { Text(label) },
+                modifier = Modifier.testTag("code_font_${scale.key}")
+              )
+            }
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Ajuste de línea automático",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
+              )
+              Text(
+                text = "Envuelve líneas largas en lugar de desplazarte en horizontal",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+            Switch(
+              checked = codeWordWrap,
+              onCheckedChange = { settingsRepository.setCodeWordWrap(it) },
+              modifier = Modifier.testTag("code_word_wrap_switch")
+            )
+          }
+        }
+      }
+
+      // Background Notifications Alerts & Inbox Preferences Card
+      Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+      ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
           Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -434,6 +649,32 @@ fun SettingsScreen(
               modifier = Modifier.testTag("bg_alerts_switch")
             )
           }
+
+          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Mostrar leídas por defecto",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
+              )
+              Text(
+                text = "Incluye hilos ya leídos al abrir el Buzón",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+            Switch(
+              checked = inboxDefaultAll,
+              onCheckedChange = { settingsRepository.setInboxDefaultAll(it) },
+              modifier = Modifier.testTag("inbox_default_all_switch")
+            )
+          }
+
           if (savedToken.isNotBlank()) {
             OutlinedButton(
               onClick = {
@@ -455,9 +696,68 @@ fun SettingsScreen(
                 }
               },
               enabled = !isCheckingAlerts,
-              modifier = Modifier.fillMaxWidth().testTag("check_alerts_now_btn")
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("check_alerts_now_btn")
             ) {
               Text(if (isCheckingAlerts) "Comprobando…" else "Comprobar ahora")
+            }
+          }
+        }
+      }
+
+      // Local Storage & Cache Card
+      Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+      ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Storage, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              text = stringResource(R.string.settings_storage_cache),
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.Bold
+            )
+          }
+          Text(
+            text = "READMEs en caché offline: ${cacheStats.first} archivos (${GitHubFormatters.formatBytes(cacheStats.second)})\nHistorial reciente: ${recentRepos.size} repos · ${recentSearches.size} búsquedas",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            OutlinedButton(
+              enabled = cacheStats.first > 0,
+              onClick = {
+                val removed = readmeCache.clear()
+                cacheStats = readmeCache.stats()
+                Toast.makeText(context, "$removed READMEs eliminados de caché", Toast.LENGTH_SHORT).show()
+              },
+              modifier = Modifier
+                .weight(1f)
+                .testTag("clear_readme_cache_btn")
+            ) {
+              Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("Vaciar caché", maxLines = 1)
+            }
+            OutlinedButton(
+              enabled = recentRepos.isNotEmpty() || recentSearches.isNotEmpty(),
+              onClick = {
+                settingsRepository.clearRecentRepos()
+                settingsRepository.clearRecentSearches()
+                Toast.makeText(context, "Historial limpio", Toast.LENGTH_SHORT).show()
+              },
+              modifier = Modifier
+                .weight(1f)
+                .testTag("clear_history_btn")
+            ) {
+              Text("Limpiar historial", maxLines = 1)
             }
           }
         }
@@ -485,7 +785,7 @@ fun SettingsScreen(
           HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
           Spacer(modifier = Modifier.height(10.dp))
           Text(
-            text = "Versión 1.1.0",
+            text = "Versión 1.2.0",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
           )
@@ -493,4 +793,67 @@ fun SettingsScreen(
       }
     }
   }
+
+  val currentUser = connectedUser
+  if (showEditProfileDialog && currentUser != null) {
+    EditPublicProfileDialog(
+      user = currentUser,
+      apiService = apiService,
+      onSaved = { updated ->
+        connectedUser = updated
+        Toast.makeText(context, "Perfil actualizado", Toast.LENGTH_SHORT).show()
+      },
+      onDismiss = { showEditProfileDialog = false }
+    )
+  }
+
+  if (showEmailsDialog) {
+    EmailsManagementDialog(
+      apiService = apiService,
+      onDismiss = { showEmailsDialog = false }
+    )
+  }
+
+  if (showSshGpgDialog) {
+    SshAndGpgKeysDialog(
+      apiService = apiService,
+      onDismiss = { showSshGpgDialog = false }
+    )
+  }
+
+  if (showBlockedUsersDialog) {
+    BlockedUsersDialog(
+      apiService = apiService,
+      onUserClick = onUserClick,
+      onDismiss = { showBlockedUsersDialog = false }
+    )
+  }
 }
+
+@Composable
+private fun SettingsNavRow(
+  icon: ImageVector,
+  title: String,
+  subtitle: String,
+  testTag: String,
+  onClick: () -> Unit
+) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(MaterialTheme.shapes.small)
+      .clickable(onClick = onClick)
+      .padding(vertical = 10.dp, horizontal = 4.dp)
+      .testTag(testTag),
+    verticalAlignment = Alignment.CenterVertically
+  ) {
+    Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+    Spacer(modifier = Modifier.width(12.dp))
+    Column(modifier = Modifier.weight(1f)) {
+      Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+      Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+  }
+}
+

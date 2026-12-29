@@ -940,6 +940,49 @@ data class UpdateProfileRequest(
   @Json(name = "blog") val blog: String? = null
 )
 
+// Account Settings: Emails, SSH Keys, GPG Keys
+@JsonClass(generateAdapter = true)
+data class GitHubEmail(
+  @Json(name = "email") val email: String,
+  @Json(name = "primary") val primary: Boolean = false,
+  @Json(name = "verified") val verified: Boolean = false,
+  @Json(name = "visibility") val visibility: String? = null
+)
 
+@JsonClass(generateAdapter = true)
+data class EmailsPayloadRequest(
+  @Json(name = "emails") val emails: List<String>
+)
 
+@JsonClass(generateAdapter = true)
+data class UpdateEmailVisibilityRequest(
+  @Json(name = "visibility") val visibility: String // "public" or "private"
+)
 
+@JsonClass(generateAdapter = true)
+data class GitHubSshKey(
+  @Json(name = "id") val id: Long,
+  @Json(name = "key") val key: String,
+  @Json(name = "title") val title: String? = null,
+  @Json(name = "created_at") val createdAt: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateSshKeyRequest(
+  @Json(name = "title") val title: String,
+  @Json(name = "key") val key: String
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubGpgEmail(
+  @Json(name = "email") val email: String,
+  @Json(name = "verified") val verified: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubGpgKey(
+  @Json(name = "id") val id: Long,
+  @Json(name = "key_id") val keyId: String,
+  @Json(name = "emails") val emails: List<GitHubGpgEmail> = emptyList(),
+  @Json(name = "created_at") val createdAt: String? = null
+)
