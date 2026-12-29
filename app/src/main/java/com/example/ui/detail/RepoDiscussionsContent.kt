@@ -110,19 +110,18 @@ fun RepoDiscussionsTabContent(
     }
     errorMsg = null
     val cacheKey = "discussions:${owner.lowercase()}/${repoName.lowercase()}"
-    val cached = if (!forceRefresh) snapshotCache.load(cacheKey, GraphQLRepoNode::class.java) else null
-    if (cached != null) {
-      repoId = cached.value.id
-      hasDiscussionsEnabled = cached.value.hasDiscussionsEnabled
-      categories = cached.value.discussionCategories?.nodes.orEmpty().filterNotNull()
-      discussions = cached.value.discussions?.nodes.orEmpty().filterNotNull()
-      isLoading = false
-      if (cached.isFresh) return
-    } else {
-      isLoading = true
-    }
-
     scope.launch {
+      val cached = if (!forceRefresh) snapshotCache.load(cacheKey, GraphQLRepoNode::class.java) else null
+      if (cached != null) {
+        repoId = cached.value.id
+        hasDiscussionsEnabled = cached.value.hasDiscussionsEnabled
+        categories = cached.value.discussionCategories?.nodes.orEmpty().filterNotNull()
+        discussions = cached.value.discussions?.nodes.orEmpty().filterNotNull()
+        isLoading = false
+        if (cached.isFresh) return@launch
+      } else {
+        isLoading = true
+      }
       try {
         val query = """
           query(${'$'}owner: String!, ${'$'}name: String!) {

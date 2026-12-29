@@ -2,6 +2,7 @@ package com.example.data.local
 
 import android.content.Context
 import android.util.LruCache
+import androidx.annotation.VisibleForTesting
 import com.example.data.model.ContributionCalendar
 import com.example.data.model.GitHubBranch
 import com.example.data.model.GitHubContentItem
@@ -16,6 +17,9 @@ import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import java.io.File
 import java.security.MessageDigest
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @JsonClass(generateAdapter = true)
 data class CachedRepoSnapshot(
@@ -61,7 +65,10 @@ data class CacheLookupResult<T>(
   val savedAtMs: Long
 )
 
-class AppSnapshotCache private constructor(context: Context) {
+class AppSnapshotCache private constructor(
+  context: Context,
+  private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+) {
 
   private val dir = File(context.applicationContext.cacheDir, "api_snapshots").apply {
     if (!exists()) mkdirs()
@@ -85,7 +92,7 @@ class AppSnapshotCache private constructor(context: Context) {
     return File(dir, "$hex.json")
   }
 
-  fun <T> save(key: String, value: T, rawClass: Class<T>) {
+  suspend fun <T> save(key: String, value: T, rawClass: Class<T>) = withContext(ioDispatcher) {
     try {
       val adapter = moshi.adapter(rawClass)
       val payload = adapter.toJson(value)
@@ -93,16 +100,16 @@ class AppSnapshotCache private constructor(context: Context) {
     } catch (_: Exception) { }
   }
 
-  fun <T> load(
+  suspend fun <T> load(
     key: String,
     rawClass: Class<T>,
     freshTtlMs: Long = DEFAULT_FRESH_TTL_MS,
     maxStaleMs: Long = DEFAULT_MAX_STALE_MS
-  ): CacheLookupResult<T>? {
-    return try {
-      val entry = readRaw(key, maxStaleMs) ?: return null
+  ): CacheLookupResult<T>? = withContext(ioDispatcher) {
+    try {
+      val entry = readRaw(key, maxStaleMs) ?: return@withContext null
       val adapter = moshi.adapter(rawClass)
-      val parsed = adapter.fromJson(entry.payloadJson) ?: return null
+      val parsed = adapter.fromJson(entry.payloadJson) ?: return@withContext null
       val age = (System.currentTimeMillis() - entry.savedAtMs).coerceAtLeast(0L)
       CacheLookupResult(
         value = parsed,
@@ -114,26 +121,27 @@ class AppSnapshotCache private constructor(context: Context) {
     }
   }
 
-  fun <T> saveList(key: String, items: List<T>, elementClass: Class<T>) {
-    try {
-      val type = Types.newParameterizedType(List::class.java, elementClass)
-      val adapter = moshi.adapter<List<T>>(type)
-      val payload = adapter.toJson(items)
-      writeRaw(key, payload)
-    } catch (_: Exception) { }
-  }
+  suspend fun <T> saveList(key: String, items: List<T>, elementClass: Class<T>) =
+    withContext(ioDispatcher) {
+      try {
+        val type = Types.newParameterizedType(List::class.java, elementClass)
+        val adapter = moshi.adapter<List<T>>(type)
+        val payload = adapter.toJson(items)
+        writeRaw(key, payload)
+      } catch (_: Exception) { }
+    }
 
-  fun <T> loadList(
+  suspend fun <T> loadList(
     key: String,
     elementClass: Class<T>,
     freshTtlMs: Long = DEFAULT_FRESH_TTL_MS,
     maxStaleMs: Long = DEFAULT_MAX_STALE_MS
-  ): CacheLookupResult<List<T>>? {
-    return try {
-      val entry = readRaw(key, maxStaleMs) ?: return null
+  ): CacheLookupResult<List<T>>? = withContext(ioDispatcher) {
+    try {
+      val entry = readRaw(key, maxStaleMs) ?: return@withContext null
       val type = Types.newParameterizedType(List::class.java, elementClass)
       val adapter = moshi.adapter<List<T>>(type)
-      val parsed = adapter.fromJson(entry.payloadJson) ?: return null
+      val parsed = adapter.fromJson(entry.payloadJson) ?: return@withContext null
       val age = (System.currentTimeMillis() - entry.savedAtMs).coerceAtLeast(0L)
       CacheLookupResult(
         value = parsed,
@@ -145,18 +153,18 @@ class AppSnapshotCache private constructor(context: Context) {
     }
   }
 
-  fun saveRepoSnapshot(owner: String, repo: String, snapshot: CachedRepoSnapshot) {
+  suspend fun saveRepoSnapshot(owner: String, repo: String, snapshot: CachedRepoSnapshot) {
     save("repo:${owner.lowercase()}/${repo.lowercase()}", snapshot, CachedRepoSnapshot::class.java)
   }
 
-  fun loadRepoSnapshot(
+  suspend fun loadRepoSnapshot(
     owner: String,
     repo: String,
     freshTtlMs: Long = 3L * 60_000L
   ): CacheLookupResult<CachedRepoSnapshot>? =
     load("repo:${owner.lowercase()}/${repo.lowercase()}", CachedRepoSnapshot::class.java, freshTtlMs)
 
-  fun saveDirContents(
+  suspend fun saveDirContents(
     owner: String,
     repo: String,
     branch: String,
@@ -170,7 +178,7 @@ class AppSnapshotCache private constructor(context: Context) {
     )
   }
 
-  fun loadDirContents(
+  suspend fun loadDirContents(
     owner: String,
     repo: String,
     branch: String,
@@ -183,7 +191,7 @@ class AppSnapshotCache private constructor(context: Context) {
       freshTtlMs = freshTtlMs
     )
 
-  fun saveFileContent(
+  suspend fun saveFileContent(
     owner: String,
     repo: String,
     branch: String,
@@ -198,7 +206,7 @@ class AppSnapshotCache private constructor(context: Context) {
     )
   }
 
-  fun loadFileContent(
+  suspend fun loadFileContent(
     owner: String,
     repo: String,
     branch: String,
@@ -257,16 +265,18 @@ class AppSnapshotCache private constructor(context: Context) {
     } catch (_: Exception) { }
   }
 
-  fun stats(): Pair<Int, Long> = try {
-    val files = dir.listFiles()?.filter { it.isFile }.orEmpty()
-    files.size to files.sumOf { it.length() }
-  } catch (_: Exception) {
-    0 to 0L
+  suspend fun stats(): Pair<Int, Long> = withContext(ioDispatcher) {
+    try {
+      val files = dir.listFiles()?.filter { it.isFile }.orEmpty()
+      files.size to files.sumOf { it.length() }
+    } catch (_: Exception) {
+      0 to 0L
+    }
   }
 
-  fun clear(): Int {
+  suspend fun clear(): Int = withContext(ioDispatcher) {
     memoryCache.evictAll()
-    return try {
+    try {
       val files = dir.listFiles()?.filter { it.isFile }.orEmpty()
       var count = 0
       files.forEach { if (it.delete()) count++ }
@@ -284,6 +294,10 @@ class AppSnapshotCache private constructor(context: Context) {
 
     @Volatile
     private var INSTANCE: AppSnapshotCache? = null
+
+    @VisibleForTesting
+    internal fun createForTest(context: Context, ioDispatcher: CoroutineDispatcher): AppSnapshotCache =
+      AppSnapshotCache(context.applicationContext, ioDispatcher)
 
     fun getInstance(context: Context): AppSnapshotCache =
       INSTANCE ?: synchronized(this) {
