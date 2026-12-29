@@ -1,0 +1,231 @@
+package com.example.ui
+
+import android.net.Uri
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.R
+import com.example.data.ai.AiRepository
+import com.example.data.ai.FirebaseAiRepository
+import com.example.data.local.BookmarkDatabase
+import com.example.data.local.BookmarkEntity
+import com.example.data.local.SettingsRepository
+import com.example.data.model.GitHubRepo
+import com.example.data.remote.GitHubApiService
+import com.example.ui.ai.AiHubScreen
+import com.example.ui.bookmarks.BookmarksScreen
+import com.example.ui.detail.RepoDetailScreen
+import com.example.ui.explore.ExploreScreen
+import com.example.ui.settings.SettingsScreen
+import com.example.ui.user.UserProfileScreen
+import kotlinx.coroutines.launch
+
+sealed class Screen(
+  val route: String,
+  val labelRes: Int,
+  val selectedIcon: ImageVector,
+  val unselectedIcon: ImageVector
+) {
+  data object Explore : Screen("explore", R.string.nav_explore, Icons.Filled.Search, Icons.Filled.Search)
+  data object Bookmarks : Screen("bookmarks", R.string.nav_saved, Icons.Filled.Bookmark, Icons.Outlined.BookmarkBorder)
+  data object AiHub : Screen("ai_hub", R.string.nav_ai, Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome)
+  data object Settings : Screen("settings", R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings)
+}
+
+@Composable
+fun GitPulseApp(
+  settingsRepository: SettingsRepository
+) {
+  val navController = rememberNavController()
+  val context = LocalContext.current
+  val apiService = remember(settingsRepository) {
+    GitHubApiService.create(tokenProvider = { settingsRepository.currentToken() })
+  }
+  val aiRepository: AiRepository = remember { FirebaseAiRepository() }
+  val database = remember(context) { BookmarkDatabase.getDatabase(context) }
+  val bookmarkDao = database.bookmarkDao()
+
+  val bookmarks by bookmarkDao.getAllBookmarks().collectAsStateWithLifecycle(initialValue = emptyList())
+  val bookmarkedIds = remember(bookmarks) { bookmarks.map { it.id }.toSet() }
+  val coroutineScope = rememberCoroutineScope()
+
+  val items = remember {
+    listOf(Screen.Explore, Screen.Bookmarks, Screen.AiHub, Screen.Settings)
+  }
+
+  fun toggleBookmark(repo: GitHubRepo) {
+    coroutineScope.launch {
+      if (bookmarkedIds.contains(repo.id)) {
+        bookmarkDao.deleteBookmarkById(repo.id)
+      } else {
+        bookmarkDao.insertBookmark(
+          BookmarkEntity(
+            id = repo.id,
+            name = repo.name,
+            fullName = repo.fullName,
+            description = repo.description,
+            htmlUrl = repo.htmlUrl,
+            stargazersCount = repo.stargazersCount,
+            forksCount = repo.forksCount,
+            language = repo.language,
+            ownerLogin = repo.owner.login,
+            ownerAvatarUrl = repo.owner.avatarUrl
+          )
+        )
+      }
+    }
+  }
+
+  val navBackStackEntry by navController.currentBackStackEntryAsState()
+  val currentRoute = navBackStackEntry?.destination?.route
+  val isImeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+  val showBottomBar = currentRoute in items.map { it.route } &&
+    !(currentRoute == Screen.AiHub.route && isImeOpen)
+
+  Scaffold(
+    modifier = Modifier.fillMaxSize(),
+    containerColor = MaterialTheme.colorScheme.background,
+    bottomBar = {
+      if (showBottomBar) {
+        NavigationBar {
+          items.forEach { screen ->
+            val selected = currentRoute == screen.route
+            val label = stringResource(screen.labelRes)
+            NavigationBarItem(
+              icon = {
+                Icon(
+                  imageVector = if (selected) screen.selectedIcon else screen.unselectedIcon,
+                  contentDescription = label
+                )
+              },
+              label = { Text(label) },
+              selected = selected,
+              onClick = {
+                if (!selected) {
+                  navController.navigate(screen.route) {
+                    popUpTo(navController.graph.startDestinationId) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                  }
+                }
+              }
+            )
+          }
+        }
+      }
+    }
+  ) { innerPadding ->
+    NavHost(
+      navController = navController,
+      startDestination = Screen.Explore.route,
+      modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding())
+    ) {
+      composable(Screen.Explore.route) {
+        ExploreScreen(
+          apiService = apiService,
+          settingsRepository = settingsRepository,
+          bookmarkedIds = bookmarkedIds,
+          onToggleBookmark = { toggleBookmark(it) },
+          onRepoClick = { owner, repo ->
+            navController.navigate("repo_detail/${Uri.encode(owner)}/${Uri.encode(repo)}")
+          },
+          onUserClick = { username ->
+            navController.navigate("user_profile/${Uri.encode(username)}")
+          }
+        )
+      }
+      composable(Screen.Bookmarks.route) {
+        BookmarksScreen(
+          bookmarks = bookmarks,
+          onToggleBookmark = { toggleBookmark(it) },
+          onRepoClick = { owner, repo ->
+            navController.navigate("repo_detail/${Uri.encode(owner)}/${Uri.encode(repo)}")
+          }
+        )
+      }
+      composable(Screen.AiHub.route) {
+        AiHubScreen()
+      }
+      composable(Screen.Settings.route) {
+        SettingsScreen(
+          apiService = apiService,
+          settingsRepository = settingsRepository,
+          onUserClick = { username ->
+            navController.navigate("user_profile/${Uri.encode(username)}")
+          }
+        )
+      }
+      composable(
+        route = "repo_detail/{owner}/{repo}",
+        arguments = listOf(
+          navArgument("owner") { type = NavType.StringType },
+          navArgument("repo") { type = NavType.StringType }
+        )
+      ) { backStackEntry ->
+        val owner = backStackEntry.arguments?.getString("owner").orEmpty()
+        val repo = backStackEntry.arguments?.getString("repo").orEmpty()
+        RepoDetailScreen(
+          owner = owner,
+          repoName = repo,
+          apiService = apiService,
+          aiRepository = aiRepository,
+          isBookmarked = bookmarks.any { it.fullName.equals("$owner/$repo", ignoreCase = true) },
+          onToggleBookmark = { toggleBookmark(it) },
+          onOwnerClick = { login ->
+            navController.navigate("user_profile/${Uri.encode(login)}")
+          },
+          onBackClick = { navController.popBackStack() }
+        )
+      }
+      composable(
+        route = "user_profile/{username}",
+        arguments = listOf(
+          navArgument("username") { type = NavType.StringType }
+        )
+      ) { backStackEntry ->
+        val username = backStackEntry.arguments?.getString("username").orEmpty()
+        UserProfileScreen(
+          username = username,
+          apiService = apiService,
+          bookmarkedIds = bookmarkedIds,
+          onToggleBookmark = { toggleBookmark(it) },
+          onRepoClick = { owner, repo ->
+            navController.navigate("repo_detail/${Uri.encode(owner)}/${Uri.encode(repo)}")
+          },
+          onBackClick = { navController.popBackStack() }
+        )
+      }
+    }
+  }
+}

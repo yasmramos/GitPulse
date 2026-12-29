@@ -1,0 +1,6 @@
+{
+  "name": "GitPulse",
+  "description": "A powerful GitHub client with AI repository summaries and explorer",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
