@@ -857,7 +857,10 @@ fun RepoDetailScreen(
                   ) {
                     MarkdownView(
                       content = readmeText ?: "Sin README.",
-                      modifier = Modifier.padding(16.dp)
+                      modifier = Modifier.padding(16.dp),
+                      repoOwner = owner,
+                      repoName = repoName,
+                      branch = selectedBranch.ifBlank { "HEAD" }
                     )
                   }
                 }

@@ -34,7 +34,14 @@ import com.example.data.util.GitHubFormatters
 import com.example.notifications.AppShortcutsManager
 import com.example.notifications.NotificationsScheduler
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.MarkdownParser
+import com.example.ui.components.MarkdownView
+import com.example.ui.components.MdAlertType
+import com.example.ui.components.MdBlock
+import com.example.ui.components.MdTableAlign
+import com.example.ui.components.buildInlineMarkdown
 import com.example.ui.theme.GitPulseTheme
+import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -332,5 +339,92 @@ class GitPulseUnitAndRobolectricTest {
     assertEquals(99L, reply.inReplyTo)
     assertEquals(99L, reviewComment.inReplyToId)
     assertTrue(repoNode.hasDiscussionsEnabled)
+  }
+
+  @Test
+  fun `markdown parser handles gfm tables task lists alerts html comments ref links and inline formatting`() {
+    val sample = """
+      <!-- Hidden comment -->
+      # Título principal
+
+      > [!NOTE]
+      > Primer aviso importante
+      > Segunda línea del aviso
+
+      - [x] Tarea hecha
+      - [ ] Tarea pendiente
+        - Subitem anidado
+      1. Paso uno
+      2. Paso dos
+
+      | Nombre | Estado | Puntos |
+      | :--- | :---: | ---: |
+      | **Core** | `OK` | 100 |
+
+      Visita [Documentación][docs] con `my_snake_case` y ~~texto tachado~~.
+
+      [docs]: https://kotlinlang.org
+    """.trimIndent()
+
+    val blocks = MarkdownParser.parse(sample)
+    assertTrue(blocks.any { it is MdBlock.Heading && it.level == 1 && it.text == "Título principal" })
+    val alertQuote = blocks.filterIsInstance<MdBlock.Quote>().firstOrNull()
+    assertEquals(MdAlertType.NOTE, alertQuote?.alertType)
+    assertEquals(2, alertQuote?.lines?.size)
+
+    val listItems = blocks.filterIsInstance<MdBlock.ListItem>()
+    assertEquals(5, listItems.size)
+    assertEquals(true, listItems[0].checked)
+    assertEquals(false, listItems[1].checked)
+    assertEquals(1, listItems[2].depth)
+    assertEquals(1, listItems[3].orderedIndex)
+    assertEquals(2, listItems[4].orderedIndex)
+
+    val table = blocks.filterIsInstance<MdBlock.Table>().firstOrNull()
+    assertEquals(listOf("Nombre", "Estado", "Puntos"), table?.headers)
+    assertEquals(listOf(MdTableAlign.LEFT, MdTableAlign.CENTER, MdTableAlign.RIGHT), table?.alignments)
+    assertEquals(1, table?.rows?.size)
+
+    val paragraph = blocks.filterIsInstance<MdBlock.Paragraph>().first()
+    assertTrue(paragraph.text.contains("[Documentación](https://kotlinlang.org)"))
+
+    val formatted = buildInlineMarkdown(
+      rawText = paragraph.text,
+      codeBg = Color.DarkGray,
+      codeColor = Color.Cyan,
+      linkColor = Color.Blue,
+      mutedColor = Color.Gray
+    )
+    assertFalse(formatted.text.contains("[Documentación]("))
+    assertTrue(formatted.text.contains("my_snake_case"))
+    assertEquals(
+      "https://raw.githubusercontent.com/JetBrains/kotlin/main/docs/logo.png",
+      MarkdownParser.resolveRepoImageUrl("./docs/logo.png", "JetBrains", "kotlin", "main")
+    )
+  }
+
+  @Test
+  fun `markdown view renders headings tables task lists and code blocks in compose`() {
+    val md = """
+      # GitPulse README
+
+      Texto con **negrita** y *cursiva*.
+
+      - [x] Configurado
+
+      | Clave | Valor |
+      | --- | --- |
+      | Modo | Nativo |
+    """.trimIndent()
+
+    composeTestRule.setContent {
+      GitPulseTheme(darkTheme = true) {
+        MarkdownView(content = md)
+      }
+    }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("GitPulse README").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Configurado").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Nativo").assertIsDisplayed()
   }
 }
