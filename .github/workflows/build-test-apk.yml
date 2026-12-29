@@ -1,0 +1,81 @@
+name: Build Test APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      publish_prerelease:
+        description: 'Publicar también como Pre-release con el APK adjunto'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Compilar APK de pruebas
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      - name: Configurar Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Configurar Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Preparar keystore de depuración y .env
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          [ -f .env ] || cp .env.example .env
+          chmod +x gradlew
+
+      - name: Compilar APK de pruebas (debug)
+        run: ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Publicar APK en los artifacts del workflow
+        uses: actions/upload-artifact@v4
+        with:
+          name: GitPulse-debug-apk-${{ github.run_number }}
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publicar Pre-release para pruebas (opcional)
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_prerelease)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if ! [[ "$TAG" == v* ]]; then
+            TAG="test-build-${{ github.run_number }}"
+          fi
+          gh release create "$TAG" app/build/outputs/apk/debug/*.apk \
+            --title "GitPulse $TAG (Pruebas)" \
+            --notes "APK de pruebas compilado automáticamente desde la ejecución #${{ github.run_number }}." \
+            --prerelease \
+            --target "${{ github.sha }}" || \
+          gh release upload "$TAG" app/build/outputs/apk/debug/*.apk --clobber
