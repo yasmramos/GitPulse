@@ -47,6 +47,9 @@ import androidx.compose.material.icons.outlined.ForkRight
 import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,6 +60,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
@@ -87,6 +91,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.ai.AiRepository
 import com.example.data.ai.AiUiState
+import com.example.data.local.ReadmeCache
 import com.example.data.local.SettingsRepository
 import com.example.data.model.GitHubBranch
 import com.example.data.model.GitHubCodeSearchItem
@@ -97,6 +102,7 @@ import com.example.data.model.GitHubLabel
 import com.example.data.model.GitHubRelease
 import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubWorkflowRun
+import com.example.data.model.UpdateSubscriptionRequest
 import com.example.data.remote.GitHubApiService
 import com.example.data.util.GitHubFormatters
 import com.example.ui.components.EmptyStateView
@@ -131,6 +137,7 @@ fun RepoDetailScreen(
   isBookmarked: Boolean,
   onToggleBookmark: (GitHubRepo) -> Unit,
   onOwnerClick: (String) -> Unit,
+  onRepoClick: (String, String) -> Unit = { _, _ -> },
   onBackClick: () -> Unit
 ) {
   val token by settingsRepository.token.collectAsStateWithLifecycle()
@@ -139,7 +146,12 @@ fun RepoDetailScreen(
   var repo by remember { mutableStateOf<GitHubRepo?>(null) }
   var isStarred by remember { mutableStateOf(false) }
   var isTogglingStar by remember { mutableStateOf(false) }
+  var isWatching by remember { mutableStateOf(false) }
+  var isTogglingWatch by remember { mutableStateOf(false) }
+  var showForkDialog by remember { mutableStateOf(false) }
+  var isForking by remember { mutableStateOf(false) }
   var readmeText by remember { mutableStateOf<String?>(null) }
+  var isReadmeOfflineCopy by remember { mutableStateOf(false) }
   var aiState by remember { mutableStateOf<AiUiState>(AiUiState.Idle) }
   var selectedTab by remember { mutableStateOf(DetailTab.README) }
   var isLoading by remember { mutableStateOf(true) }
@@ -157,6 +169,7 @@ fun RepoDetailScreen(
   var codeError by remember { mutableStateOf<String?>(null) }
   var viewingFileName by remember { mutableStateOf<String?>(null) }
   var viewingFileContent by remember { mutableStateOf<String?>(null) }
+  var viewingFileSha by remember { mutableStateOf<String?>(null) }
   var viewingSearchHint by remember { mutableStateOf("") }
   var isFileLoading by remember { mutableStateOf(false) }
 
@@ -184,6 +197,7 @@ fun RepoDetailScreen(
   var issuesError by remember { mutableStateOf<String?>(null) }
   var selectedIssue by remember { mutableStateOf<GitHubIssue?>(null) }
   var showCreateIssueDialog by remember { mutableStateOf(false) }
+  var showCreatePrDialog by remember { mutableStateOf(false) }
 
   // GitHub Actions State
   var workflowRuns by remember { mutableStateOf<List<GitHubWorkflowRun>>(emptyList()) }
@@ -196,11 +210,13 @@ fun RepoDetailScreen(
   var releasesError by remember { mutableStateOf<String?>(null) }
 
   val context = LocalContext.current
+  val readmeCache = remember(context) { ReadmeCache(context) }
   val scope = rememberCoroutineScope()
 
   fun loadRepository() {
     isLoading = true
     errorMessage = null
+    isReadmeOfflineCopy = false
     scope.launch {
       try {
         val loaded = apiService.getRepository(owner, repoName)
@@ -212,20 +228,39 @@ fun RepoDetailScreen(
           val readme = apiService.getReadme(owner, repoName, ref = selectedBranch)
           val decoded = GitHubFormatters.decodeBase64Content(readme.content)
           readmeText = decoded.ifBlank { "El archivo README está vacío." }
+          if (decoded.isNotBlank()) {
+            readmeCache.save(owner, repoName, decoded)
+          }
         } catch (_: Exception) {
-          readmeText = "Este repositorio no tiene README disponible."
+          val cached = readmeCache.load(owner, repoName)
+          if (cached != null) {
+            readmeText = cached
+            isReadmeOfflineCopy = true
+          } else {
+            readmeText = "Este repositorio no tiene README disponible."
+          }
         }
 
         if (hasToken) {
           try {
             isStarred = apiService.isRepoStarred(owner, repoName).isSuccessful
           } catch (_: Exception) { }
+          try {
+            isWatching = apiService.getRepoSubscription(owner, repoName).subscribed
+          } catch (_: Exception) {
+            isWatching = false
+          }
         }
 
         try {
           branches = apiService.getBranches(owner, repoName)
         } catch (_: Exception) { }
       } catch (e: Exception) {
+        val cached = readmeCache.load(owner, repoName)
+        if (cached != null) {
+          readmeText = cached
+          isReadmeOfflineCopy = true
+        }
         errorMessage = GitHubFormatters.errorMessageSpanish(e)
       } finally {
         isLoading = false
@@ -270,6 +305,53 @@ fun RepoDetailScreen(
     }
   }
 
+  fun toggleWatch() {
+    if (!hasToken) {
+      Toast.makeText(context, "Conecta tu PAT en Ajustes para seguir repositorios", Toast.LENGTH_SHORT).show()
+      return
+    }
+    if (isTogglingWatch) return
+    isTogglingWatch = true
+    scope.launch {
+      try {
+        if (isWatching) {
+          val resp = apiService.deleteRepoSubscription(owner, repoName)
+          if (resp.isSuccessful) {
+            isWatching = false
+            Toast.makeText(context, "Dejaste de seguir este repositorio", Toast.LENGTH_SHORT).show()
+          } else {
+            Toast.makeText(context, "Error (${resp.code()})", Toast.LENGTH_SHORT).show()
+          }
+        } else {
+          val resp = apiService.updateRepoSubscription(owner, repoName, UpdateSubscriptionRequest(subscribed = true))
+          isWatching = resp.subscribed
+          Toast.makeText(context, "Ahora sigues este repositorio", Toast.LENGTH_SHORT).show()
+        }
+      } catch (e: Exception) {
+        Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+      } finally {
+        isTogglingWatch = false
+      }
+    }
+  }
+
+  fun performFork() {
+    if (isForking) return
+    isForking = true
+    scope.launch {
+      try {
+        val forked = apiService.forkRepo(owner, repoName)
+        showForkDialog = false
+        Toast.makeText(context, "Fork creado: ${forked.fullName}", Toast.LENGTH_SHORT).show()
+        onRepoClick(forked.owner.login, forked.name)
+      } catch (e: Exception) {
+        Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+      } finally {
+        isForking = false
+      }
+    }
+  }
+
   fun loadContents(path: String, branch: String = selectedBranch) {
     isCodeLoading = true
     codeError = null
@@ -293,11 +375,13 @@ fun RepoDetailScreen(
   fun openFilePath(path: String, highlightQuery: String = "") {
     viewingFileName = path
     viewingFileContent = null
+    viewingFileSha = null
     viewingSearchHint = highlightQuery
     isFileLoading = true
     scope.launch {
       try {
         val response = apiService.getFileContent(owner, repoName, path, ref = selectedBranch)
+        viewingFileSha = response.sha
         val decoded = GitHubFormatters.decodeBase64Content(response.content)
         viewingFileContent = decoded.ifBlank { "Archivo binario o no legible como texto." }
       } catch (e: Exception) {
@@ -607,6 +691,53 @@ fun RepoDetailScreen(
                     StatPill(Icons.Outlined.Gavel, it, MaterialTheme.colorScheme.onSurfaceVariant)
                   }
                 }
+
+                if (hasToken) {
+                  Spacer(modifier = Modifier.height(8.dp))
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                  ) {
+                    OutlinedButton(
+                      onClick = { toggleWatch() },
+                      enabled = !isTogglingWatch,
+                      modifier = Modifier
+                        .weight(1f)
+                        .testTag("repo_watch_btn")
+                    ) {
+                      Icon(
+                        imageVector = if (isWatching) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                      )
+                      Spacer(modifier = Modifier.width(6.dp))
+                      Text(
+                        text = stringResource(if (isWatching) R.string.watching_repo else R.string.watch_repo),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1
+                      )
+                    }
+                    OutlinedButton(
+                      onClick = { showForkDialog = true },
+                      enabled = !isForking,
+                      modifier = Modifier
+                        .weight(1f)
+                        .testTag("repo_fork_btn")
+                    ) {
+                      Icon(
+                        imageVector = Icons.Outlined.ForkRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                      )
+                      Spacer(modifier = Modifier.width(6.dp))
+                      Text(
+                        text = stringResource(R.string.fork_repo),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1
+                      )
+                    }
+                  }
+                }
               }
             }
 
@@ -632,8 +763,23 @@ fun RepoDetailScreen(
                   modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(16.dp)
+                    .padding(16.dp),
+                  verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                  if (isReadmeOfflineCopy) {
+                    Surface(
+                      shape = MaterialTheme.shapes.small,
+                      color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                      modifier = Modifier.fillMaxWidth()
+                    ) {
+                      Text(
+                        text = "Mostrando copia guardada sin conexión.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                      )
+                    }
+                  }
                   Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -912,6 +1058,24 @@ fun RepoDetailScreen(
                     }
                   }
 
+                  if (hasToken && branches.size >= 2) {
+                    Row(
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                      horizontalArrangement = Arrangement.End
+                    ) {
+                      OutlinedButton(
+                        onClick = { showCreatePrDialog = true },
+                        modifier = Modifier.testTag("open_create_pr_btn")
+                      ) {
+                        Icon(Icons.Default.MergeType, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.new_pr), style = MaterialTheme.typography.labelSmall)
+                      }
+                    }
+                  }
+
                   when {
                     isIssuesLoading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                       CircularProgressIndicator()
@@ -1021,9 +1185,25 @@ fun RepoDetailScreen(
       siblingFiles = siblingFiles,
       initialSearchQuery = viewingSearchHint,
       aiRepository = aiRepository,
+      canEdit = hasToken,
+      fileSha = viewingFileSha,
+      owner = owner,
+      repoName = repoName,
+      branch = selectedBranch,
+      apiService = apiService,
+      onFileCommitted = { newContent, newSha ->
+        viewingFileContent = newContent
+        viewingFileSha = newSha
+        if (file.substringAfterLast('/').equals("README.md", ignoreCase = true)) {
+          readmeText = newContent
+          isReadmeOfflineCopy = false
+          readmeCache.save(owner, repoName, newContent)
+        }
+      },
       onSelectSibling = { sibling -> openFile(sibling) },
       onDismiss = {
         viewingFileName = null
+        viewingFileSha = null
         viewingSearchHint = ""
       }
     )
@@ -1058,6 +1238,12 @@ fun RepoDetailScreen(
         if (it.id == issue.id) it.copy(comments = it.comments + 1) else it
       }
     }
+    val handleLabelsUpdated: (List<GitHubLabel>) -> Unit = { updatedLabels ->
+      issues = issues.map {
+        if (it.id == issue.id) it.copy(labels = updatedLabels) else it
+      }
+      selectedIssue = issue.copy(labels = updatedLabels)
+    }
     if (issue.isPullRequest) {
       PullRequestDetailSheet(
         owner = owner,
@@ -1068,6 +1254,7 @@ fun RepoDetailScreen(
         hasToken = hasToken,
         onCommentPosted = handleCommentPosted,
         onStateChanged = handleStateChanged,
+        onLabelsUpdated = handleLabelsUpdated,
         onDismiss = { selectedIssue = null }
       )
     } else {
@@ -1079,6 +1266,7 @@ fun RepoDetailScreen(
         hasToken = hasToken,
         onCommentPosted = handleCommentPosted,
         onStateChanged = handleStateChanged,
+        onLabelsUpdated = handleLabelsUpdated,
         onDismiss = { selectedIssue = null }
       )
     }
@@ -1089,6 +1277,7 @@ fun RepoDetailScreen(
       owner = owner,
       repoName = repoName,
       apiService = apiService,
+      aiRepository = aiRepository,
       onCreated = { created ->
         if (issueState == "open") {
           issues = listOf(created) + issues
@@ -1096,6 +1285,44 @@ fun RepoDetailScreen(
         Toast.makeText(context, "Issue #${created.number} creado", Toast.LENGTH_SHORT).show()
       },
       onDismiss = { showCreateIssueDialog = false }
+    )
+  }
+
+  if (showCreatePrDialog) {
+    CreatePullRequestDialog(
+      owner = owner,
+      repoName = repoName,
+      branches = branches,
+      defaultBase = selectedBranch,
+      apiService = apiService,
+      aiRepository = aiRepository,
+      onCreated = { created ->
+        Toast.makeText(context, "PR #${created.number} creado", Toast.LENGTH_SHORT).show()
+        loadIssues("open")
+      },
+      onDismiss = { showCreatePrDialog = false }
+    )
+  }
+
+  if (showForkDialog) {
+    AlertDialog(
+      onDismissRequest = { if (!isForking) showForkDialog = false },
+      title = { Text("Hacer fork") },
+      text = { Text("¿Crear una copia (fork) de $owner/$repoName en tu cuenta de GitHub?") },
+      confirmButton = {
+        Button(
+          onClick = { performFork() },
+          enabled = !isForking,
+          modifier = Modifier.testTag("confirm_fork_btn")
+        ) {
+          Text(if (isForking) "Creando…" else "Hacer fork")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showForkDialog = false }, enabled = !isForking) {
+          Text("Cancelar")
+        }
+      }
     )
   }
 }

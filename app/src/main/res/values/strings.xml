@@ -83,4 +83,22 @@
     <string name="my_work_discussions">Debates</string>
     <string name="my_work_projects">Proyectos</string>
     <string name="my_work_orgs">Organizaciones</string>
+    <string name="my_work_gists">Gists</string>
+    <string name="follow">Seguir</string>
+    <string name="following">Siguiendo</string>
+    <string name="contributions_title">Contribuciones</string>
+    <string name="draft_with_ai">Redactar con IA</string>
+    <string name="pr_review_action">Revisar</string>
+    <string name="pr_merge_action">Merge</string>
+    <string name="gist_new">Nuevo Gist</string>
+    <string name="edit_file">Editar archivo</string>
+    <string name="commit_changes">Hacer commit</string>
+    <string name="ai_commit_msg">Sugerir mensaje</string>
+    <string name="create_repo">Nuevo repositorio</string>
+    <string name="fork_repo">Fork</string>
+    <string name="watch_repo">Seguir repo</string>
+    <string name="watching_repo">Siguiendo</string>
+    <string name="new_pr">Nuevo PR</string>
+    <string name="edit_labels">Etiquetas</string>
+    <string name="settings_alerts_title">Alertas de notificaciones</string>
 </resources>

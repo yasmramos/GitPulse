@@ -67,6 +67,7 @@ data class UserSearchResponse(
 @JsonClass(generateAdapter = true)
 data class ReadmeResponse(
   @Json(name = "name") val name: String,
+  @Json(name = "sha") val sha: String? = null,
   @Json(name = "content") val content: String? = null,
   @Json(name = "encoding") val encoding: String? = null,
   @Json(name = "download_url") val downloadUrl: String? = null,
@@ -469,13 +470,152 @@ data class GraphQLDiscussionSearch(
 )
 
 @JsonClass(generateAdapter = true)
+data class ContributionDay(
+  @Json(name = "date") val date: String,
+  @Json(name = "contributionCount") val contributionCount: Int = 0,
+  @Json(name = "color") val color: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ContributionWeek(
+  @Json(name = "contributionDays") val contributionDays: List<ContributionDay> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class ContributionCalendar(
+  @Json(name = "totalContributions") val totalContributions: Int = 0,
+  @Json(name = "weeks") val weeks: List<ContributionWeek> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class ContributionsCollection(
+  @Json(name = "contributionCalendar") val contributionCalendar: ContributionCalendar? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GraphQLUserNode(
+  @Json(name = "contributionsCollection") val contributionsCollection: ContributionsCollection? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class GraphQLData(
   @Json(name = "viewer") val viewer: GraphQLViewer? = null,
-  @Json(name = "search") val search: GraphQLDiscussionSearch? = null
+  @Json(name = "search") val search: GraphQLDiscussionSearch? = null,
+  @Json(name = "user") val user: GraphQLUserNode? = null
 )
 
 @JsonClass(generateAdapter = true)
 data class GraphQLResponse(
   @Json(name = "data") val data: GraphQLData? = null,
   @Json(name = "errors") val errors: List<GraphQLError>? = null
+)
+
+// PR Review & Merge models
+@JsonClass(generateAdapter = true)
+data class CreatePullReviewRequest(
+  @Json(name = "body") val body: String,
+  @Json(name = "event") val event: String // "APPROVE", "REQUEST_CHANGES", "COMMENT"
+)
+
+@JsonClass(generateAdapter = true)
+data class MergePullRequest(
+  @Json(name = "commit_title") val commitTitle: String? = null,
+  @Json(name = "merge_method") val mergeMethod: String = "merge" // "merge", "squash", "rebase"
+)
+
+@JsonClass(generateAdapter = true)
+data class MergePullResult(
+  @Json(name = "sha") val sha: String? = null,
+  @Json(name = "merged") val merged: Boolean = false,
+  @Json(name = "message") val message: String? = null
+)
+
+// Gists models
+@JsonClass(generateAdapter = true)
+data class GitHubGistFile(
+  @Json(name = "filename") val filename: String? = null,
+  @Json(name = "language") val language: String? = null,
+  @Json(name = "content") val content: String? = null,
+  @Json(name = "raw_url") val rawUrl: String? = null,
+  @Json(name = "size") val size: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubGist(
+  @Json(name = "id") val id: String,
+  @Json(name = "description") val description: String? = null,
+  @Json(name = "html_url") val htmlUrl: String,
+  @Json(name = "public") val isPublic: Boolean = true,
+  @Json(name = "created_at") val createdAt: String? = null,
+  @Json(name = "updated_at") val updatedAt: String? = null,
+  @Json(name = "files") val files: Map<String, GitHubGistFile> = emptyMap(),
+  @Json(name = "owner") val owner: GitHubUser? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateGistFileRequest(
+  @Json(name = "content") val content: String
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateGistRequest(
+  @Json(name = "description") val description: String,
+  @Json(name = "public") val isPublic: Boolean = false,
+  @Json(name = "files") val files: Map<String, CreateGistFileRequest>
+)
+
+// File Edit / Commit models
+@JsonClass(generateAdapter = true)
+data class UpdateFileRequest(
+  @Json(name = "message") val message: String,
+  @Json(name = "content") val content: String, // Base64
+  @Json(name = "sha") val sha: String,
+  @Json(name = "branch") val branch: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdateFileContentRef(
+  @Json(name = "sha") val sha: String? = null,
+  @Json(name = "path") val path: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdateFileResponse(
+  @Json(name = "content") val content: UpdateFileContentRef? = null
+)
+
+// Create Repo, Watch Subscription
+@JsonClass(generateAdapter = true)
+data class CreateRepoRequest(
+  @Json(name = "name") val name: String,
+  @Json(name = "description") val description: String? = null,
+  @Json(name = "private") val isPrivate: Boolean = false,
+  @Json(name = "auto_init") val autoInit: Boolean = true
+)
+
+@JsonClass(generateAdapter = true)
+data class SubscriptionResponse(
+  @Json(name = "subscribed") val subscribed: Boolean = false,
+  @Json(name = "ignored") val ignored: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdateSubscriptionRequest(
+  @Json(name = "subscribed") val subscribed: Boolean,
+  @Json(name = "ignored") val ignored: Boolean = false
+)
+
+// Create Pull Request & Set Labels
+@JsonClass(generateAdapter = true)
+data class CreatePullRequestBody(
+  @Json(name = "title") val title: String,
+  @Json(name = "body") val body: String? = null,
+  @Json(name = "head") val head: String,
+  @Json(name = "base") val base: String,
+  @Json(name = "draft") val draft: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class SetLabelsRequest(
+  @Json(name = "labels") val labels: List<String>
 )

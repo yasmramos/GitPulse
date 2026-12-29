@@ -1,13 +1,18 @@
 package com.example.data.remote
 
 import com.example.data.model.CreateCommentRequest
+import com.example.data.model.CreateGistRequest
 import com.example.data.model.CreateIssueRequest
+import com.example.data.model.CreatePullRequestBody
+import com.example.data.model.CreatePullReviewRequest
+import com.example.data.model.CreateRepoRequest
 import com.example.data.model.GitHubBranch
 import com.example.data.model.GitHubCheckRunsResponse
 import com.example.data.model.GitHubCodeSearchResponse
 import com.example.data.model.GitHubCommitItem
 import com.example.data.model.GitHubContentItem
 import com.example.data.model.GitHubEvent
+import com.example.data.model.GitHubGist
 import com.example.data.model.GitHubIssue
 import com.example.data.model.GitHubIssueComment
 import com.example.data.model.GitHubIssueSearchResponse
@@ -23,10 +28,17 @@ import com.example.data.model.GitHubWorkflowJobsResponse
 import com.example.data.model.GitHubWorkflowRunsResponse
 import com.example.data.model.GraphQLRequest
 import com.example.data.model.GraphQLResponse
+import com.example.data.model.MergePullRequest
+import com.example.data.model.MergePullResult
 import com.example.data.model.RateLimitResponse
 import com.example.data.model.ReadmeResponse
 import com.example.data.model.RepoSearchResponse
+import com.example.data.model.SetLabelsRequest
+import com.example.data.model.SubscriptionResponse
+import com.example.data.model.UpdateFileRequest
+import com.example.data.model.UpdateFileResponse
 import com.example.data.model.UpdateIssueRequest
+import com.example.data.model.UpdateSubscriptionRequest
 import com.example.data.model.UserSearchResponse
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -311,6 +323,128 @@ interface GitHubApiService {
   suspend fun executeGraphQL(
     @Body request: GraphQLRequest
   ): GraphQLResponse
+
+  // Pull Request Review & Merge
+  @POST("repos/{owner}/{repo}/pulls/{pull_number}/reviews")
+  suspend fun createPullReview(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("pull_number") pullNumber: Int,
+    @Body request: CreatePullReviewRequest
+  ): Response<Unit>
+
+  @PUT("repos/{owner}/{repo}/pulls/{pull_number}/merge")
+  suspend fun mergePullRequest(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("pull_number") pullNumber: Int,
+    @Body request: MergePullRequest
+  ): MergePullResult
+
+  // Social Graph (Follow / Followers / Following)
+  @GET("users/{username}/followers")
+  suspend fun getUserFollowers(
+    @Path("username") username: String,
+    @Query("per_page") perPage: Int = 30
+  ): List<GitHubUser>
+
+  @GET("users/{username}/following")
+  suspend fun getUserFollowing(
+    @Path("username") username: String,
+    @Query("per_page") perPage: Int = 30
+  ): List<GitHubUser>
+
+  @GET("user/following/{username}")
+  suspend fun isFollowingUser(
+    @Path("username") username: String
+  ): Response<Unit>
+
+  @PUT("user/following/{username}")
+  suspend fun followUser(
+    @Path("username") username: String
+  ): Response<Unit>
+
+  @DELETE("user/following/{username}")
+  suspend fun unfollowUser(
+    @Path("username") username: String
+  ): Response<Unit>
+
+  // Gists
+  @GET("gists")
+  suspend fun getMyGists(
+    @Query("per_page") perPage: Int = 30
+  ): List<GitHubGist>
+
+  @GET("gists/public")
+  suspend fun getPublicGists(
+    @Query("per_page") perPage: Int = 30
+  ): List<GitHubGist>
+
+  @GET("gists/{gist_id}")
+  suspend fun getGist(
+    @Path("gist_id") gistId: String
+  ): GitHubGist
+
+  @POST("gists")
+  suspend fun createGist(
+    @Body request: CreateGistRequest
+  ): GitHubGist
+
+  // Edit File & Commit
+  @PUT("repos/{owner}/{repo}/contents/{path}")
+  suspend fun updateFileContent(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("path", encoded = true) path: String,
+    @Body request: UpdateFileRequest
+  ): UpdateFileResponse
+
+  // Create Repo, Fork, Watch
+  @POST("user/repos")
+  suspend fun createRepo(
+    @Body request: CreateRepoRequest
+  ): GitHubRepo
+
+  @POST("repos/{owner}/{repo}/forks")
+  suspend fun forkRepo(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String
+  ): GitHubRepo
+
+  @GET("repos/{owner}/{repo}/subscription")
+  suspend fun getRepoSubscription(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String
+  ): SubscriptionResponse
+
+  @PUT("repos/{owner}/{repo}/subscription")
+  suspend fun updateRepoSubscription(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Body request: UpdateSubscriptionRequest
+  ): SubscriptionResponse
+
+  @DELETE("repos/{owner}/{repo}/subscription")
+  suspend fun deleteRepoSubscription(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String
+  ): Response<Unit>
+
+  // Create Pull Request & Set Issue/PR Labels
+  @POST("repos/{owner}/{repo}/pulls")
+  suspend fun createPullRequest(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Body request: CreatePullRequestBody
+  ): GitHubPullRequestDetail
+
+  @PUT("repos/{owner}/{repo}/issues/{issue_number}/labels")
+  suspend fun setIssueLabels(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("issue_number") issueNumber: Int,
+    @Body request: SetLabelsRequest
+  ): List<GitHubLabel>
 
   companion object {
     private const val BASE_URL = "https://api.github.com/"

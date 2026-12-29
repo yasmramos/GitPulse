@@ -2,7 +2,11 @@ package com.example.ui.user
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,12 +16,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Business
@@ -25,6 +32,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -33,7 +41,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -46,34 +57,52 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.local.SettingsRepository
+import com.example.data.model.ContributionCalendar
 import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubUser
+import com.example.data.model.GraphQLRequest
 import com.example.data.remote.GitHubApiService
 import com.example.data.util.GitHubFormatters
+import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.RepoItemCard
+import com.example.ui.components.UserItemCard
 import kotlinx.coroutines.launch
+
+private enum class SocialListMode { FOLLOWERS, FOLLOWING }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UserProfileScreen(
   username: String,
   apiService: GitHubApiService,
+  settingsRepository: SettingsRepository? = null,
   bookmarkedIds: Set<Long>,
   onToggleBookmark: (GitHubRepo) -> Unit,
   onRepoClick: (String, String) -> Unit,
+  onUserClick: (String) -> Unit = {},
   onBackClick: () -> Unit
 ) {
+  val token = settingsRepository?.token?.collectAsStateWithLifecycle()?.value.orEmpty()
+  val hasToken = token.isNotBlank()
+
   var user by remember { mutableStateOf<GitHubUser?>(null) }
   var userRepos by remember { mutableStateOf<List<GitHubRepo>>(emptyList()) }
+  var calendar by remember { mutableStateOf<ContributionCalendar?>(null) }
+  var isFollowing by remember { mutableStateOf(false) }
+  var isTogglingFollow by remember { mutableStateOf(false) }
+  var socialSheetMode by remember { mutableStateOf<SocialListMode?>(null) }
   var isLoading by remember { mutableStateOf(true) }
   var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -87,6 +116,34 @@ fun UserProfileScreen(
       try {
         user = apiService.getUser(username)
         userRepos = apiService.getUserRepos(username)
+        if (hasToken) {
+          try {
+            isFollowing = apiService.isFollowingUser(username).isSuccessful
+          } catch (_: Exception) { }
+          try {
+            val safeLogin = username.replace("\"", "")
+            val gql = """
+              query {
+                user(login: "$safeLogin") {
+                  contributionsCollection {
+                    contributionCalendar {
+                      totalContributions
+                      weeks {
+                        contributionDays {
+                          date
+                          contributionCount
+                          color
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            """.trimIndent()
+            calendar = apiService.executeGraphQL(GraphQLRequest(gql))
+              .data?.user?.contributionsCollection?.contributionCalendar
+          } catch (_: Exception) { }
+        }
       } catch (e: Exception) {
         errorMessage = GitHubFormatters.errorMessageSpanish(e)
       } finally {
@@ -95,7 +152,34 @@ fun UserProfileScreen(
     }
   }
 
-  LaunchedEffect(username) { loadProfile() }
+  fun toggleFollow() {
+    val u = user ?: return
+    if (isTogglingFollow) return
+    isTogglingFollow = true
+    scope.launch {
+      try {
+        val resp = if (isFollowing) apiService.unfollowUser(username) else apiService.followUser(username)
+        if (resp.isSuccessful) {
+          val next = !isFollowing
+          isFollowing = next
+          user = u.copy(followers = ((u.followers ?: 0) + if (next) 1 else -1).coerceAtLeast(0))
+          Toast.makeText(
+            context,
+            if (next) "Ahora sigues a @$username" else "Dejaste de seguir a @$username",
+            Toast.LENGTH_SHORT
+          ).show()
+        } else {
+          Toast.makeText(context, "No se pudo actualizar (${resp.code()})", Toast.LENGTH_SHORT).show()
+        }
+      } catch (e: Exception) {
+        Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+      } finally {
+        isTogglingFollow = false
+      }
+    }
+  }
+
+  LaunchedEffect(username, hasToken) { loadProfile() }
 
   Scaffold(
     topBar = {
@@ -196,6 +280,27 @@ fun UserProfileScreen(
                     )
                   }
 
+                  if (hasToken) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    if (isFollowing) {
+                      OutlinedButton(
+                        onClick = { toggleFollow() },
+                        enabled = !isTogglingFollow,
+                        modifier = Modifier.testTag("follow_toggle_btn")
+                      ) {
+                        Text(stringResource(R.string.following))
+                      }
+                    } else {
+                      Button(
+                        onClick = { toggleFollow() },
+                        enabled = !isTogglingFollow,
+                        modifier = Modifier.testTag("follow_toggle_btn")
+                      ) {
+                        Text(stringResource(R.string.follow))
+                      }
+                    }
+                  }
+
                   Spacer(modifier = Modifier.height(14.dp))
                   HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                   Spacer(modifier = Modifier.height(14.dp))
@@ -204,9 +309,21 @@ fun UserProfileScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly
                   ) {
-                    ProfileCounter(GitHubFormatters.formatCount(u.followers ?: 0), "Seguidores")
-                    ProfileCounter(GitHubFormatters.formatCount(u.following ?: 0), "Siguiendo")
-                    ProfileCounter(GitHubFormatters.formatCount(u.publicRepos ?: 0), "Repos")
+                    ProfileCounter(
+                      value = GitHubFormatters.formatCount(u.followers ?: 0),
+                      label = "Seguidores",
+                      onClick = { socialSheetMode = SocialListMode.FOLLOWERS }
+                    )
+                    ProfileCounter(
+                      value = GitHubFormatters.formatCount(u.following ?: 0),
+                      label = "Siguiendo",
+                      onClick = { socialSheetMode = SocialListMode.FOLLOWING }
+                    )
+                    ProfileCounter(
+                      value = GitHubFormatters.formatCount(u.publicRepos ?: 0),
+                      label = "Repos",
+                      onClick = null
+                    )
                   }
 
                   if (!u.company.isNullOrBlank() || !u.location.isNullOrBlank() || !u.blog.isNullOrBlank()) {
@@ -217,18 +334,24 @@ fun UserProfileScreen(
                       modifier = Modifier.fillMaxWidth(),
                       verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                      u.company?.takeIf { it.isNotBlank() }?.let {
-                        ProfileMetaRow(Icons.Default.Business, it)
-                      }
-                      u.location?.takeIf { it.isNotBlank() }?.let {
-                        ProfileMetaRow(Icons.Default.LocationOn, it)
-                      }
-                      u.blog?.takeIf { it.isNotBlank() }?.let {
-                        ProfileMetaRow(Icons.Default.Link, it)
-                      }
+                      u.company?.takeIf { it.isNotBlank() }?.let { ProfileMetaRow(Icons.Default.Business, it) }
+                      u.location?.takeIf { it.isNotBlank() }?.let { ProfileMetaRow(Icons.Default.LocationOn, it) }
+                      u.blog?.takeIf { it.isNotBlank() }?.let { ProfileMetaRow(Icons.Default.Link, it) }
                     }
                   }
                 }
+              }
+            }
+
+            // Contributions Heatmap (GraphQL)
+            calendar?.let { cal ->
+              item {
+                ContributionsHeatmapCard(
+                  calendar = cal,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                )
               }
             }
 
@@ -237,7 +360,7 @@ fun UserProfileScreen(
                 text = "Repositorios públicos (${userRepos.size})",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
               )
             }
 
@@ -254,11 +377,161 @@ fun UserProfileScreen(
       }
     }
   }
+
+  socialSheetMode?.let { mode ->
+    SocialUsersSheet(
+      username = username,
+      mode = mode,
+      apiService = apiService,
+      onUserClick = { login ->
+        socialSheetMode = null
+        onUserClick(login)
+      },
+      onDismiss = { socialSheetMode = null }
+    )
+  }
 }
 
 @Composable
-private fun ProfileCounter(value: String, label: String) {
-  Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun ContributionsHeatmapCard(
+  calendar: ContributionCalendar,
+  modifier: Modifier = Modifier
+) {
+  val recentWeeks = remember(calendar) { calendar.weeks.takeLast(26) }
+  val scrollState = rememberScrollState(initial = Int.MAX_VALUE)
+
+  Card(
+    modifier = modifier,
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+  ) {
+    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Text(
+          text = stringResource(R.string.contributions_title),
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.Bold
+        )
+        Text(
+          text = "${calendar.totalContributions} este año",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.primary
+        )
+      }
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .horizontalScroll(scrollState),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+      ) {
+        recentWeeks.forEach { week ->
+          Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            week.contributionDays.forEach { day ->
+              val color = when {
+                day.contributionCount == 0 -> MaterialTheme.colorScheme.surfaceVariant
+                day.contributionCount <= 2 -> Color(0xFF0E4429)
+                day.contributionCount <= 5 -> Color(0xFF006D32)
+                day.contributionCount <= 9 -> Color(0xFF26A641)
+                else -> Color(0xFF39D353)
+              }
+              Box(
+                modifier = Modifier
+                  .size(11.dp)
+                  .clip(RoundedCornerShape(2.dp))
+                  .background(color)
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SocialUsersSheet(
+  username: String,
+  mode: SocialListMode,
+  apiService: GitHubApiService,
+  onUserClick: (String) -> Unit,
+  onDismiss: () -> Unit
+) {
+  var list by remember(username, mode) { mutableStateOf<List<GitHubUser>>(emptyList()) }
+  var isLoading by remember(username, mode) { mutableStateOf(true) }
+  var errorMsg by remember(username, mode) { mutableStateOf<String?>(null) }
+
+  LaunchedEffect(username, mode) {
+    isLoading = true
+    errorMsg = null
+    try {
+      list = if (mode == SocialListMode.FOLLOWERS) {
+        apiService.getUserFollowers(username)
+      } else {
+        apiService.getUserFollowing(username)
+      }
+    } catch (e: Exception) {
+      errorMsg = GitHubFormatters.errorMessageSpanish(e)
+    } finally {
+      isLoading = false
+    }
+  }
+
+  ModalBottomSheet(onDismissRequest = onDismiss) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(bottom = 20.dp)
+    ) {
+      Text(
+        text = "${if (mode == SocialListMode.FOLLOWERS) "Seguidores" else "Siguiendo"} de @$username",
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+      )
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(min = 200.dp, max = 420.dp)
+      ) {
+        when {
+          isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+          errorMsg != null -> Text(errorMsg.orEmpty(), color = MaterialTheme.colorScheme.error, modifier = Modifier.align(Alignment.Center).padding(16.dp))
+          list.isEmpty() -> EmptyStateView(
+            icon = Icons.Default.Business,
+            title = "Sin usuarios",
+            subtitle = "No hay perfiles en esta lista.",
+            modifier = Modifier.align(Alignment.Center)
+          )
+          else -> LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+            items(list, key = { it.id }) { u ->
+              UserItemCard(user = u, onUserClick = { onUserClick(u.login) })
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ProfileCounter(
+  value: String,
+  label: String,
+  onClick: (() -> Unit)?
+) {
+  Column(
+    horizontalAlignment = Alignment.CenterHorizontally,
+    modifier = Modifier
+      .clip(MaterialTheme.shapes.small)
+      .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+      .padding(horizontal = 10.dp, vertical = 4.dp)
+  ) {
     Text(
       text = value,
       style = MaterialTheme.typography.titleLarge,
@@ -268,7 +541,7 @@ private fun ProfileCounter(value: String, label: String) {
     Text(
       text = label,
       style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant
+      color = if (onClick != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     )
   }
 }

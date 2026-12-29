@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Base64
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -37,8 +38,10 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Search
@@ -89,6 +92,8 @@ import com.example.data.model.GitHubBranch
 import com.example.data.model.GitHubContentItem
 import com.example.data.model.GitHubIssue
 import com.example.data.model.GitHubIssueComment
+import com.example.data.model.GitHubLabel
+import com.example.data.model.UpdateFileRequest
 import com.example.data.model.UpdateIssueRequest
 import com.example.data.remote.GitHubApiService
 import com.example.data.util.GitHubFormatters
@@ -107,12 +112,25 @@ fun CodeViewerSheet(
   siblingFiles: List<GitHubContentItem> = emptyList(),
   initialSearchQuery: String = "",
   aiRepository: AiRepository,
+  canEdit: Boolean = false,
+  fileSha: String? = null,
+  owner: String = "",
+  repoName: String = "",
+  branch: String = "",
+  apiService: GitHubApiService? = null,
+  onFileCommitted: (newContent: String, newSha: String?) -> Unit = { _, _ -> },
   onSelectSibling: (GitHubContentItem) -> Unit = {},
   onDismiss: () -> Unit
 ) {
   val context = LocalContext.current
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var showAiExplanation by remember(fileName) { mutableStateOf(false) }
+  var isEditing by remember(fileName) { mutableStateOf(false) }
+  var editedContent by remember(fileName, content) { mutableStateOf(content.orEmpty()) }
+  var commitMessage by remember(fileName) { mutableStateOf("") }
+  var isCommitting by remember(fileName) { mutableStateOf(false) }
+  var isSuggestingMsg by remember(fileName) { mutableStateOf(false) }
+  var commitError by remember(fileName) { mutableStateOf<String?>(null) }
   var aiState by remember(fileName) { mutableStateOf<AiUiState>(AiUiState.Idle) }
   var showSearch by remember(fileName) { mutableStateOf(initialSearchQuery.isNotBlank()) }
   var searchQuery by remember(fileName) { mutableStateOf(initialSearchQuery) }
@@ -197,40 +215,64 @@ fun CodeViewerSheet(
           }
         }
         if (!content.isNullOrBlank() && !isLoading) {
-          IconButton(
-            onClick = { showSearch = !showSearch },
-            modifier = Modifier.testTag("code_search_toggle_btn")
-          ) {
-            Icon(
-              imageVector = if (showSearch) Icons.Default.Close else Icons.Default.Search,
-              contentDescription = "Buscar en archivo",
-              tint = if (showSearch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-            )
+          if (canEdit && !fileSha.isNullOrBlank() && apiService != null) {
+            IconButton(
+              onClick = {
+                isEditing = !isEditing
+                if (isEditing) {
+                  showAiExplanation = false
+                  showSearch = false
+                  editedContent = content
+                  commitError = null
+                }
+              },
+              modifier = Modifier.testTag("code_edit_toggle_btn")
+            ) {
+              Icon(
+                imageVector = if (isEditing) Icons.Default.Close else Icons.Default.Edit,
+                contentDescription = stringResource(R.string.edit_file),
+                tint = if (isEditing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+              )
+            }
           }
-          IconButton(
-            onClick = { if (showAiExplanation) showAiExplanation = false else explainWithAi() },
-            modifier = Modifier.testTag("explain_file_ai_btn")
-          ) {
-            Icon(
-              imageVector = Icons.Default.AutoAwesome,
-              contentDescription = stringResource(R.string.explain_with_ai),
-              tint = if (showAiExplanation) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-            )
+          if (!isEditing) {
+            IconButton(
+              onClick = { showSearch = !showSearch },
+              modifier = Modifier.testTag("code_search_toggle_btn")
+            ) {
+              Icon(
+                imageVector = if (showSearch) Icons.Default.Close else Icons.Default.Search,
+                contentDescription = "Buscar en archivo",
+                tint = if (showSearch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+              )
+            }
+            IconButton(
+              onClick = { if (showAiExplanation) showAiExplanation = false else explainWithAi() },
+              modifier = Modifier.testTag("explain_file_ai_btn")
+            ) {
+              Icon(
+                imageVector = Icons.Default.AutoAwesome,
+                contentDescription = stringResource(R.string.explain_with_ai),
+                tint = if (showAiExplanation) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+              )
+            }
           }
         }
-        IconButton(
-          onClick = {
-            val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clip.setPrimaryClip(ClipData.newPlainText(fileName, content.orEmpty()))
-            Toast.makeText(context, context.getString(R.string.copied_toast), Toast.LENGTH_SHORT).show()
+        if (!isEditing) {
+          IconButton(
+            onClick = {
+              val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+              clip.setPrimaryClip(ClipData.newPlainText(fileName, content.orEmpty()))
+              Toast.makeText(context, context.getString(R.string.copied_toast), Toast.LENGTH_SHORT).show()
+            }
+          ) {
+            Icon(Icons.Default.ContentCopy, contentDescription = stringResource(R.string.copy_code))
           }
-        ) {
-          Icon(Icons.Default.ContentCopy, contentDescription = stringResource(R.string.copy_code))
         }
       }
 
       // Sibling file quick-jump strip
-      if (siblingFiles.size > 1 && !showAiExplanation) {
+      if (siblingFiles.size > 1 && !showAiExplanation && !isEditing) {
         Spacer(modifier = Modifier.height(6.dp))
         LazyRow(
           horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -263,7 +305,7 @@ fun CodeViewerSheet(
       }
 
       // In-file search bar
-      if (showSearch && !showAiExplanation && !isLoading) {
+      if (showSearch && !showAiExplanation && !isEditing && !isLoading) {
         Spacer(modifier = Modifier.height(6.dp))
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -347,6 +389,124 @@ fun CodeViewerSheet(
                   color = MaterialTheme.colorScheme.error,
                   style = MaterialTheme.typography.bodySmall
                 )
+              }
+            }
+          }
+        }
+
+        isEditing -> {
+          Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            OutlinedTextField(
+              value = editedContent,
+              onValueChange = { editedContent = it },
+              textStyle = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(290.dp)
+                .testTag("code_editor_input")
+            )
+            OutlinedTextField(
+              value = commitMessage,
+              onValueChange = { commitMessage = it },
+              label = { Text("Mensaje del commit") },
+              singleLine = true,
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("commit_message_input")
+            )
+            commitError?.let {
+              Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              OutlinedButton(
+                onClick = {
+                  if (isSuggestingMsg || isCommitting) return@OutlinedButton
+                  isSuggestingMsg = true
+                  commitError = null
+                  scope.launch {
+                    aiRepository.generateCommitMessageStream(
+                      fileName = fileName,
+                      originalSnippet = content.orEmpty(),
+                      updatedSnippet = editedContent
+                    ).collect { state ->
+                      when (state) {
+                        is AiUiState.Streaming -> commitMessage = state.text.trim().lines().firstOrNull().orEmpty()
+                        is AiUiState.Success -> {
+                          commitMessage = state.text.trim().lines().firstOrNull().orEmpty()
+                          isSuggestingMsg = false
+                        }
+                        is AiUiState.Error -> {
+                          commitError = state.message
+                          isSuggestingMsg = false
+                        }
+                        else -> Unit
+                      }
+                    }
+                    isSuggestingMsg = false
+                  }
+                },
+                enabled = !isSuggestingMsg && !isCommitting && editedContent != content.orEmpty(),
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("ai_commit_msg_btn")
+              ) {
+                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                  text = if (isSuggestingMsg) "Generando…" else stringResource(R.string.ai_commit_msg),
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis
+                )
+              }
+              Button(
+                onClick = {
+                  val sha = fileSha ?: return@Button
+                  val api = apiService ?: return@Button
+                  val msg = commitMessage.trim().ifEmpty { "Update ${fileName.substringAfterLast('/')}" }
+                  if (isCommitting) return@Button
+                  isCommitting = true
+                  commitError = null
+                  scope.launch {
+                    try {
+                      val encoded = Base64.encodeToString(
+                        editedContent.toByteArray(Charsets.UTF_8),
+                        Base64.NO_WRAP
+                      )
+                      val resp = api.updateFileContent(
+                        owner = owner,
+                        repo = repoName,
+                        path = fileName,
+                        request = UpdateFileRequest(
+                          message = msg,
+                          content = encoded,
+                          sha = sha,
+                          branch = branch.takeIf { it.isNotBlank() }
+                        )
+                      )
+                      onFileCommitted(editedContent, resp.content?.sha)
+                      commitMessage = ""
+                      isEditing = false
+                      Toast.makeText(context, "Commit realizado", Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                      commitError = GitHubFormatters.errorMessageSpanish(e)
+                    } finally {
+                      isCommitting = false
+                    }
+                  }
+                },
+                enabled = !isCommitting && !isSuggestingMsg && editedContent != content.orEmpty() && !fileSha.isNullOrBlank(),
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("commit_changes_btn")
+              ) {
+                Text(if (isCommitting) "Guardando…" else stringResource(R.string.commit_changes))
               }
             }
           }
@@ -485,6 +645,7 @@ fun IssueDetailSheet(
   hasToken: Boolean,
   onCommentPosted: () -> Unit,
   onStateChanged: (String) -> Unit = {},
+  onLabelsUpdated: (List<GitHubLabel>) -> Unit = {},
   onDismiss: () -> Unit
 ) {
   val context = LocalContext.current
@@ -492,6 +653,8 @@ fun IssueDetailSheet(
   var comments by remember(issue.id) { mutableStateOf<List<GitHubIssueComment>>(emptyList()) }
   var isLoading by remember(issue.id) { mutableStateOf(true) }
   var currentState by remember(issue.id) { mutableStateOf(issue.state) }
+  var currentLabels by remember(issue.id) { mutableStateOf(issue.labels) }
+  var showLabelsDialog by remember(issue.id) { mutableStateOf(false) }
   var isTogglingState by remember(issue.id) { mutableStateOf(false) }
   var newComment by remember { mutableStateOf("") }
   var isSending by remember { mutableStateOf(false) }
@@ -587,6 +750,43 @@ fun IssueDetailSheet(
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.Bold
       )
+      if (hasToken || currentLabels.isNotEmpty()) {
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          currentLabels.forEach { label ->
+            val badgeColor = GitHubFormatters.parseHexColor(label.color, MaterialTheme.colorScheme.primary)
+            Surface(
+              shape = CircleShape,
+              color = badgeColor.copy(alpha = 0.2f),
+              border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.55f))
+            ) {
+              Text(
+                text = label.name,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+              )
+            }
+          }
+          if (hasToken) {
+            OutlinedButton(
+              onClick = { showLabelsDialog = true },
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+              modifier = Modifier.testTag("issue_edit_labels_btn")
+            ) {
+              Icon(Icons.Default.Label, contentDescription = null, modifier = Modifier.size(14.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text(stringResource(R.string.edit_labels), style = MaterialTheme.typography.labelSmall)
+            }
+          }
+        }
+      }
       Spacer(modifier = Modifier.height(6.dp))
       HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -719,6 +919,22 @@ fun IssueDetailSheet(
       }
     }
   }
+
+  if (showLabelsDialog) {
+    EditLabelsDialog(
+      owner = owner,
+      repoName = repoName,
+      issueNumber = issue.number,
+      currentLabels = currentLabels,
+      apiService = apiService,
+      onSaved = { updated ->
+        currentLabels = updated
+        onLabelsUpdated(updated)
+        Toast.makeText(context, "Etiquetas actualizadas", Toast.LENGTH_SHORT).show()
+      },
+      onDismiss = { showLabelsDialog = false }
+    )
+  }
 }
 
 @Composable
@@ -726,12 +942,14 @@ fun CreateIssueDialog(
   owner: String,
   repoName: String,
   apiService: GitHubApiService,
+  aiRepository: AiRepository? = null,
   onCreated: (GitHubIssue) -> Unit,
   onDismiss: () -> Unit
 ) {
   var title by remember { mutableStateOf("") }
   var body by remember { mutableStateOf("") }
   var isSubmitting by remember { mutableStateOf(false) }
+  var isDrafting by remember { mutableStateOf(false) }
   var error by remember { mutableStateOf<String?>(null) }
   val scope = rememberCoroutineScope()
 
@@ -749,6 +967,39 @@ fun CreateIssueDialog(
             .fillMaxWidth()
             .testTag("new_issue_title")
         )
+        if (aiRepository != null) {
+          TextButton(
+            onClick = {
+              if (title.isBlank() || isDrafting) return@TextButton
+              isDrafting = true
+              error = null
+              scope.launch {
+                aiRepository.draftIssueBodyStream("$owner/$repoName", title.trim(), body.trim())
+                  .collect { state ->
+                    when (state) {
+                      is AiUiState.Streaming -> body = state.text
+                      is AiUiState.Success -> {
+                        body = state.text
+                        isDrafting = false
+                      }
+                      is AiUiState.Error -> {
+                        error = state.message
+                        isDrafting = false
+                      }
+                      else -> Unit
+                    }
+                  }
+                isDrafting = false
+              }
+            },
+            enabled = title.isNotBlank() && !isDrafting && !isSubmitting,
+            modifier = Modifier.testTag("draft_issue_ai_btn")
+          ) {
+            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(if (isDrafting) "Redactando con Gemini…" else stringResource(R.string.draft_with_ai))
+          }
+        }
         OutlinedTextField(
           value = body,
           onValueChange = { body = it },
@@ -786,7 +1037,7 @@ fun CreateIssueDialog(
             }
           }
         },
-        enabled = !isSubmitting && title.isNotBlank(),
+        enabled = !isSubmitting && !isDrafting && title.isNotBlank(),
         modifier = Modifier.testTag("submit_new_issue_btn")
       ) {
         Text(if (isSubmitting) "Creando…" else "Crear")

@@ -243,6 +243,9 @@ fun GitPulseApp(
           onOwnerClick = { login ->
             navController.navigate("user_profile/${Uri.encode(login)}")
           },
+          onRepoClick = { forkOwner, forkRepo ->
+            navController.navigate("repo_detail/${Uri.encode(forkOwner)}/${Uri.encode(forkRepo)}")
+          },
           onBackClick = { navController.popBackStack() }
         )
       }
@@ -256,10 +259,14 @@ fun GitPulseApp(
         UserProfileScreen(
           username = username,
           apiService = apiService,
+          settingsRepository = settingsRepository,
           bookmarkedIds = bookmarkedIds,
           onToggleBookmark = { toggleBookmark(it) },
           onRepoClick = { owner, repo ->
             navController.navigate("repo_detail/${Uri.encode(owner)}/${Uri.encode(repo)}")
+          },
+          onUserClick = { login ->
+            navController.navigate("user_profile/${Uri.encode(login)}")
           },
           onBackClick = { navController.popBackStack() }
         )

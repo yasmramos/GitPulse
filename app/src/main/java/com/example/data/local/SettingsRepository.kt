@@ -36,6 +36,11 @@ class SettingsRepository(context: Context) {
   private val _recentRepos = MutableStateFlow(loadList(KEY_RECENT_REPOS))
   val recentRepos: StateFlow<List<String>> = _recentRepos.asStateFlow()
 
+  private val _notificationsEnabled = MutableStateFlow(
+    prefs.getBoolean(KEY_NOTIFICATIONS_ENABLED, false)
+  )
+  val notificationsEnabled: StateFlow<Boolean> = _notificationsEnabled.asStateFlow()
+
   fun currentToken(): String = _token.value.trim()
 
   fun saveToken(newToken: String) {
@@ -79,6 +84,17 @@ class SettingsRepository(context: Context) {
     _recentRepos.value = emptyList()
   }
 
+  fun setNotificationsEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_NOTIFICATIONS_ENABLED, enabled).apply()
+    _notificationsEnabled.value = enabled
+  }
+
+  fun getLastSeenNotificationId(): String? = prefs.getString(KEY_LAST_NOTIF_ID, null)
+
+  fun saveLastSeenNotificationId(id: String) {
+    prefs.edit().putString(KEY_LAST_NOTIF_ID, id).apply()
+  }
+
   private fun loadList(key: String): List<String> {
     val raw = prefs.getString(key, "").orEmpty()
     if (raw.isBlank()) return emptyList()
@@ -91,6 +107,8 @@ class SettingsRepository(context: Context) {
     private const val KEY_THEME_MODE = "theme_mode"
     private const val KEY_RECENT_SEARCHES = "recent_searches"
     private const val KEY_RECENT_REPOS = "recent_repos"
+    private const val KEY_NOTIFICATIONS_ENABLED = "bg_notifications_enabled"
+    private const val KEY_LAST_NOTIF_ID = "last_seen_notif_id"
     private const val SEPARATOR = "\u001F"
   }
 }

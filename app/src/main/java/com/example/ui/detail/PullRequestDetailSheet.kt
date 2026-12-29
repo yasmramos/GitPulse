@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Schedule
@@ -80,6 +81,7 @@ import com.example.data.model.CreateCommentRequest
 import com.example.data.model.GitHubCheckRun
 import com.example.data.model.GitHubIssue
 import com.example.data.model.GitHubIssueComment
+import com.example.data.model.GitHubLabel
 import com.example.data.model.GitHubPullRequestDetail
 import com.example.data.model.GitHubPullRequestFile
 import com.example.data.model.UpdateIssueRequest
@@ -104,6 +106,7 @@ fun PullRequestDetailSheet(
   hasToken: Boolean,
   onCommentPosted: () -> Unit,
   onStateChanged: (String) -> Unit,
+  onLabelsUpdated: (List<GitHubLabel>) -> Unit = {},
   onDismiss: () -> Unit
 ) {
   val context = LocalContext.current
@@ -116,6 +119,7 @@ fun PullRequestDetailSheet(
   var checkRuns by remember(issue.id) { mutableStateOf<List<GitHubCheckRun>>(emptyList()) }
   var comments by remember(issue.id) { mutableStateOf<List<GitHubIssueComment>>(emptyList()) }
   var currentState by remember(issue.id) { mutableStateOf(issue.state) }
+  var currentLabels by remember(issue.id) { mutableStateOf(issue.labels) }
 
   var isLoading by remember(issue.id) { mutableStateOf(true) }
   var isChecksLoading by remember(issue.id) { mutableStateOf(false) }
@@ -125,6 +129,9 @@ fun PullRequestDetailSheet(
   var isSendingComment by remember { mutableStateOf(false) }
   var isTogglingState by remember { mutableStateOf(false) }
   var aiReviewState by remember(issue.id) { mutableStateOf<AiUiState>(AiUiState.Idle) }
+  var showReviewDialog by remember { mutableStateOf(false) }
+  var showMergeDialog by remember { mutableStateOf(false) }
+  var showLabelsDialog by remember { mutableStateOf(false) }
 
   LaunchedEffect(issue.id) {
     isLoading = true
@@ -359,7 +366,7 @@ fun PullRequestDetailSheet(
               .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
           ) {
-            // AI Review Button & Card
+            // AI Review + Real PR Actions
             FilledTonalButton(
               onClick = { requestAiReview() },
               enabled = aiReviewState !is AiUiState.Loading && aiReviewState !is AiUiState.Streaming,
@@ -375,6 +382,72 @@ fun PullRequestDetailSheet(
                   else -> stringResource(R.string.ai_review_pr)
                 }
               )
+            }
+
+            if (hasToken && currentState == "open" && prDetail?.merged != true) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                OutlinedButton(
+                  onClick = { showReviewDialog = true },
+                  modifier = Modifier
+                    .weight(1f)
+                    .testTag("pr_open_review_dialog_btn")
+                ) {
+                  Text(stringResource(R.string.pr_review_action))
+                }
+                FilledTonalButton(
+                  onClick = { showMergeDialog = true },
+                  colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = GithubGreenLight.copy(alpha = 0.22f),
+                    contentColor = GithubGreenLight
+                  ),
+                  modifier = Modifier
+                    .weight(1f)
+                    .testTag("pr_open_merge_dialog_btn")
+                ) {
+                  Icon(Icons.Default.MergeType, contentDescription = null, modifier = Modifier.size(16.dp))
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text(stringResource(R.string.pr_merge_action))
+                }
+              }
+            }
+
+            if (hasToken || currentLabels.isNotEmpty()) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                currentLabels.forEach { label ->
+                  val badgeColor = GitHubFormatters.parseHexColor(label.color, MaterialTheme.colorScheme.primary)
+                  Surface(
+                    shape = CircleShape,
+                    color = badgeColor.copy(alpha = 0.2f),
+                    border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.55f))
+                  ) {
+                    Text(
+                      text = label.name,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurface,
+                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                  }
+                }
+                if (hasToken) {
+                  OutlinedButton(
+                    onClick = { showLabelsDialog = true },
+                    modifier = Modifier.testTag("pr_edit_labels_btn")
+                  ) {
+                    Icon(Icons.Default.Label, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(stringResource(R.string.edit_labels), style = MaterialTheme.typography.labelSmall)
+                  }
+                }
+              }
             }
 
             when (val st = aiReviewState) {
@@ -550,6 +623,57 @@ fun PullRequestDetailSheet(
         }
       }
     }
+  }
+
+  if (showReviewDialog) {
+    SubmitPrReviewDialog(
+      owner = owner,
+      repoName = repoName,
+      prNumber = issue.number,
+      apiService = apiService,
+      onSubmitted = { event ->
+        val msg = when (event) {
+          "APPROVE" -> "PR aprobado"
+          "REQUEST_CHANGES" -> "Cambios solicitados"
+          else -> "Revisión publicada"
+        }
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+      },
+      onDismiss = { showReviewDialog = false }
+    )
+  }
+
+  if (showMergeDialog) {
+    MergePullRequestDialog(
+      owner = owner,
+      repoName = repoName,
+      prNumber = issue.number,
+      defaultTitle = prDetail?.title ?: issue.title,
+      apiService = apiService,
+      onMerged = { msg ->
+        currentState = "closed"
+        prDetail = prDetail?.copy(state = "closed", merged = true)
+        onStateChanged("closed")
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+      },
+      onDismiss = { showMergeDialog = false }
+    )
+  }
+
+  if (showLabelsDialog) {
+    EditLabelsDialog(
+      owner = owner,
+      repoName = repoName,
+      issueNumber = issue.number,
+      currentLabels = currentLabels,
+      apiService = apiService,
+      onSaved = { updated ->
+        currentLabels = updated
+        onLabelsUpdated(updated)
+        Toast.makeText(context, "Etiquetas actualizadas", Toast.LENGTH_SHORT).show()
+      },
+      onDismiss = { showLabelsDialog = false }
+    )
   }
 }
 

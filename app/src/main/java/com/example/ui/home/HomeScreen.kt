@@ -24,8 +24,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.Forum
@@ -78,6 +80,7 @@ import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubUser
 import com.example.data.remote.GitHubApiService
 import com.example.data.util.GitHubFormatters
+import com.example.ui.detail.CreateRepoDialog
 import com.example.ui.theme.GithubAmber
 import com.example.ui.theme.GithubBlue
 import com.example.ui.theme.GithubGreenLight
@@ -115,6 +118,8 @@ fun HomeScreen(
   var showDiscussionsSheet by remember { mutableStateOf(false) }
   var showProjectsSheet by remember { mutableStateOf(false) }
   var showOrgsSheet by remember { mutableStateOf(false) }
+  var showGistsSheet by remember { mutableStateOf(false) }
+  var showCreateRepoDialog by remember { mutableStateOf(false) }
   var repoSheetMode by remember { mutableStateOf<RepoListMode?>(null) }
 
   val scope = rememberCoroutineScope()
@@ -160,6 +165,14 @@ fun HomeScreen(
         )
       },
       actions = {
+        if (hasToken) {
+          IconButton(
+            onClick = { showCreateRepoDialog = true },
+            modifier = Modifier.testTag("home_create_repo_btn")
+          ) {
+            Icon(Icons.Default.Add, contentDescription = stringResource(R.string.create_repo))
+          }
+        }
         IconButton(
           onClick = onOpenExplore,
           modifier = Modifier.testTag("home_search_shortcut_btn")
@@ -368,6 +381,15 @@ fun HomeScreen(
                   countBadge = null,
                   onClick = { if (hasToken) repoSheetMode = RepoListMode.STARRED else onOpenSettings() },
                   testTag = "my_work_starred_row"
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(start = 58.dp))
+                MyWorkRow(
+                  icon = Icons.Default.Code,
+                  badgeColor = Color(0xFF0EA5E9),
+                  title = stringResource(R.string.my_work_gists),
+                  countBadge = null,
+                  onClick = { showGistsSheet = true },
+                  testTag = "my_work_gists_row"
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(start = 58.dp))
                 MyWorkRow(
@@ -599,6 +621,15 @@ fun HomeScreen(
     )
   }
 
+  if (showGistsSheet) {
+    MyWorkGistsSheet(
+      apiService = apiService,
+      aiRepository = aiRepository,
+      hasToken = hasToken,
+      onDismiss = { showGistsSheet = false }
+    )
+  }
+
   repoSheetMode?.let { mode ->
     MyWorkReposSheet(
       mode = mode,
@@ -607,6 +638,16 @@ fun HomeScreen(
       onToggleBookmark = onToggleBookmark,
       onOpenRepo = onRepoClick,
       onDismiss = { repoSheetMode = null }
+    )
+  }
+
+  if (showCreateRepoDialog) {
+    CreateRepoDialog(
+      apiService = apiService,
+      onCreated = { created ->
+        onRepoClick(created.owner.login, created.name)
+      },
+      onDismiss = { showCreateRepoDialog = false }
     )
   }
 }

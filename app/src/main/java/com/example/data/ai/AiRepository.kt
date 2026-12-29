@@ -93,6 +93,26 @@ interface AiRepository {
     branch: String?,
     failedJobsSummary: String
   ): Flow<AiUiState>
+
+  fun draftIssueBodyStream(
+    repoName: String,
+    issueTitle: String,
+    notes: String
+  ): Flow<AiUiState>
+
+  fun generateCommitMessageStream(
+    fileName: String,
+    originalSnippet: String,
+    updatedSnippet: String
+  ): Flow<AiUiState>
+
+  fun draftPullRequestBodyStream(
+    repoName: String,
+    prTitle: String,
+    baseBranch: String,
+    headBranch: String,
+    notes: String
+  ): Flow<AiUiState>
 }
 
 class FirebaseAiRepository : AiRepository {
@@ -427,6 +447,67 @@ class FirebaseAiRepository : AiRepository {
       timeoutMessage = "Tiempo de espera agotado al diagnosticar el workflow.",
       fallbackError = "No se pudo diagnosticar el fallo de Actions.",
       logLabel = "Diagnose workflow"
+    )
+  }
+
+  override fun draftIssueBodyStream(
+    repoName: String,
+    issueTitle: String,
+    notes: String
+  ): Flow<AiUiState> {
+    val prompt = """
+      Eres un ingeniero de producto y software en GitPulse. Redacta en español y en formato Markdown limpio el cuerpo de un issue de GitHub para el repositorio '$repoName'.
+      Título: $issueTitle
+      Notas iniciales del usuario: ${notes.ifBlank { "(solo el título)" }}
+
+      Devuelve SOLO el cuerpo en Markdown listo para pegar en GitHub, con secciones breves (Descripción, Contexto / Pasos, Criterios esperados). No agregues saludos ni explicaciones extra.
+    """.trimIndent()
+    return streamPrompt(
+      prompt = prompt,
+      timeoutMessage = "Tiempo de espera agotado al redactar el borrador.",
+      fallbackError = "No se pudo redactar el issue con IA.",
+      logLabel = "Draft issue"
+    )
+  }
+
+  override fun generateCommitMessageStream(
+    fileName: String,
+    originalSnippet: String,
+    updatedSnippet: String
+  ): Flow<AiUiState> {
+    val prompt = """
+      Genera UN solo mensaje de commit conciso en formato Conventional Commits (en español o inglés breve, máximo 72 caracteres, sin comillas ni markdown) para el cambio en el archivo '$fileName'.
+      Antes (extracto):
+      ${originalSnippet.take(1500)}
+      Después (extracto):
+      ${updatedSnippet.take(1500)}
+    """.trimIndent()
+    return streamPrompt(
+      prompt = prompt,
+      timeoutMessage = "Tiempo de espera agotado al sugerir mensaje.",
+      fallbackError = "No se pudo sugerir el mensaje de commit.",
+      logLabel = "Commit message"
+    )
+  }
+
+  override fun draftPullRequestBodyStream(
+    repoName: String,
+    prTitle: String,
+    baseBranch: String,
+    headBranch: String,
+    notes: String
+  ): Flow<AiUiState> {
+    val prompt = """
+      Redacta en español y en formato Markdown limpio la descripción de un Pull Request para '$repoName' ($headBranch → $baseBranch).
+      Título: $prTitle
+      Notas: ${notes.ifBlank { "(solo el título)" }}
+      Devuelve SOLO el cuerpo en Markdown con secciones breves (Resumen, Cambios realizados, Checklist de pruebas).
+    """.trimIndent()
+    return streamPrompt(
+      prompt = prompt,
+      timeoutMessage = "Tiempo de espera agotado al redactar el PR.",
+      fallbackError = "No se pudo redactar la descripción del PR.",
+      logLabel = "Draft PR"
     )
   }
 }
