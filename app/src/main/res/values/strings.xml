@@ -156,4 +156,13 @@
     <string name="shortcut_inbox">Buzón de alertas</string>
     <string name="shortcut_saved">Repos guardados</string>
     <string name="widget_description">Muestra tus notificaciones sin leer y accesos rápidos a GitPulse.</string>
+    <string name="stargazers_title">Estrellas</string>
+    <string name="forks_title">Forks</string>
+    <string name="download_zip">Descargar ZIP</string>
+    <string name="branches_tab">Ramas</string>
+    <string name="tags_tab">Tags</string>
+    <string name="mark_ready_review">Listo para revisión</string>
+    <string name="update_pr_branch">Actualizar rama</string>
+    <string name="ai_history">Historial de chats</string>
+    <string name="attach_repo_context">Adjuntar repo</string>
 </resources>

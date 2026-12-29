@@ -36,8 +36,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.AddComment
@@ -62,6 +66,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,31 +79,64 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.data.ai.ChatMessage
 import com.example.data.ai.ChatRole
+import com.example.data.local.AiChatHistoryStore
+import com.example.data.local.BookmarkEntity
+import com.example.data.local.ReadmeCache
+import com.example.data.local.SettingsRepository
+import com.example.data.remote.GitHubApiService
 import com.example.ui.components.MarkdownView
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AiHubScreen(
+  apiService: GitHubApiService? = null,
+  settingsRepository: SettingsRepository? = null,
+  bookmarks: List<BookmarkEntity> = emptyList(),
   viewModel: AiHubViewModel = viewModel()
 ) {
   val chatState by viewModel.chatState.collectAsStateWithLifecycle()
   var draftText by rememberSaveable { mutableStateOf("") }
+  var showHistorySheet by remember { mutableStateOf(false) }
+  var showAttachRepoSheet by remember { mutableStateOf(false) }
   val listState = rememberLazyListState()
   val context = LocalContext.current
   val keyboardController = LocalSoftwareKeyboardController.current
+  val readmeCache = remember(context) { ReadmeCache(context) }
+  val recentRepos = if (settingsRepository != null) {
+    settingsRepository.recentRepos.collectAsStateWithLifecycle().value
+  } else {
+    emptyList()
+  }
 
-  val starterPrompts = listOf(
-    "Explica StateFlow vs SharedFlow en Kotlin",
-    "¿Cómo resolver un conflicto de merge en Git?",
-    "Dame un ejemplo de Retrofit con corrutinas",
-    "¿Cómo estructurar un Pull Request profesional?"
-  )
+  LaunchedEffect(context) {
+    viewModel.initStore(AiChatHistoryStore(context))
+  }
+
+  val attachedRepo = chatState.attachedRepoName
+  val starterPrompts = remember(attachedRepo) {
+    if (attachedRepo != null) {
+      listOf(
+        "Resume la arquitectura y propósito de $attachedRepo",
+        "¿Cómo se instala o compila $attachedRepo?",
+        "¿Qué buenas prácticas o mejoras recomiendas en este repo?",
+        "Explícame sus módulos principales"
+      )
+    } else {
+      listOf(
+        "Explica StateFlow vs SharedFlow en Kotlin",
+        "¿Cómo resolver un conflicto de merge en Git?",
+        "Dame un ejemplo de Retrofit con corrutinas",
+        "¿Cómo estructurar un Pull Request profesional?"
+      )
+    }
+  }
 
   val followUpPrompts = listOf(
     "Dame un ejemplo de código",
@@ -165,7 +203,32 @@ fun AiHubScreen(
         }
       },
       actions = {
-        if (chatState.messages.isNotEmpty()) {
+        IconButton(
+          onClick = { showHistorySheet = true },
+          modifier = Modifier.testTag("ai_history_button")
+        ) {
+          Icon(
+            imageVector = Icons.Default.History,
+            contentDescription = stringResource(R.string.ai_history),
+            tint = if (chatState.savedSessions.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+          )
+        }
+        if (apiService != null) {
+          IconButton(
+            onClick = {
+              viewModel.clearRepoAttachError()
+              showAttachRepoSheet = true
+            },
+            modifier = Modifier.testTag("ai_attach_repo_button")
+          ) {
+            Icon(
+              imageVector = Icons.Default.AttachFile,
+              contentDescription = stringResource(R.string.attach_repo_context),
+              tint = if (attachedRepo != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+        }
+        if (chatState.messages.isNotEmpty() || attachedRepo != null) {
           IconButton(
             onClick = { viewModel.clearChat() },
             modifier = Modifier.testTag("new_chat_button")
@@ -178,6 +241,49 @@ fun AiHubScreen(
         }
       }
     )
+
+    if (attachedRepo != null) {
+      Surface(
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("ai_repo_context_banner")
+      ) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Icon(
+            Icons.Default.Folder,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(16.dp)
+          )
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(
+            text = "Contexto activo: $attachedRepo",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+          )
+          IconButton(
+            onClick = { viewModel.clearRepoContext() },
+            modifier = Modifier.testTag("ai_clear_repo_context_btn")
+          ) {
+            Icon(
+              Icons.Default.Close,
+              contentDescription = "Quitar contexto de repositorio",
+              modifier = Modifier.size(18.dp),
+              tint = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+          }
+        }
+      }
+    }
 
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -376,6 +482,40 @@ fun AiHubScreen(
         }
       }
     }
+  }
+
+  if (showHistorySheet) {
+    AiChatHistorySheet(
+      sessions = chatState.savedSessions,
+      currentSessionId = chatState.currentSessionId,
+      onSelectSession = { viewModel.selectSession(it) },
+      onDeleteSession = { viewModel.deleteSession(it) },
+      onClearAll = { viewModel.clearAllHistory() },
+      onNewChat = { viewModel.clearChat() },
+      onDismiss = { showHistorySheet = false }
+    )
+  }
+
+  if (showAttachRepoSheet && apiService != null) {
+    AttachRepoContextSheet(
+      bookmarks = bookmarks,
+      recentRepos = recentRepos,
+      isLoading = chatState.isLoadingRepoContext,
+      errorMessage = chatState.repoAttachError,
+      onAttachRepo = { owner, repo ->
+        viewModel.attachRepoContext(
+          owner = owner,
+          repoName = repo,
+          apiService = apiService,
+          readmeCache = readmeCache,
+          onSuccess = {
+            showAttachRepoSheet = false
+            Toast.makeText(context, "Contexto de $owner/$repo adjuntado", Toast.LENGTH_SHORT).show()
+          }
+        )
+      },
+      onDismiss = { showAttachRepoSheet = false }
+    )
   }
 }
 

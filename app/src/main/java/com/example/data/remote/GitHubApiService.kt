@@ -1,6 +1,7 @@
 package com.example.data.remote
 
 import com.example.data.model.AddCollaboratorRequest
+import com.example.data.model.CodeScanningAlert
 import com.example.data.model.CreateCommentRequest
 import com.example.data.model.CreateGistRequest
 import com.example.data.model.CreateIssueRequest
@@ -46,6 +47,7 @@ import com.example.data.model.GitHubReaction
 import com.example.data.model.GitHubRelease
 import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubSshKey
+import com.example.data.model.GitHubTag
 import com.example.data.model.GitHubUser
 import com.example.data.model.GitHubWorkflowJobsResponse
 import com.example.data.model.GitHubWorkflowRunsResponse
@@ -59,6 +61,7 @@ import com.example.data.model.ReadmeResponse
 import com.example.data.model.ReplaceTopicsRequest
 import com.example.data.model.RepoSearchResponse
 import com.example.data.model.RequestReviewersRequest
+import com.example.data.model.SecretScanningAlert
 import com.example.data.model.SetLabelsRequest
 import com.example.data.model.SubscriptionResponse
 import com.example.data.model.UpdateEmailVisibilityRequest
@@ -70,6 +73,8 @@ import com.example.data.model.UpdateIssueMetaRequest
 import com.example.data.model.UpdateIssueRequest
 import com.example.data.model.UpdateMilestoneRequest
 import com.example.data.model.UpdateProfileRequest
+import com.example.data.model.UpdatePullBranchRequest
+import com.example.data.model.UpdatePullBranchResponse
 import com.example.data.model.UpdateReleaseRequest
 import com.example.data.model.UpdateRepoRequest
 import com.example.data.model.UpdateSubscriptionRequest
@@ -905,6 +910,64 @@ interface GitHubApiService {
     @Query("sort") sort: String = "updated",
     @Query("per_page") perPage: Int = 30
   ): List<GitHubRepo>
+
+  // Stargazers, Forks, Tags & ZIP archive
+  @GET("repos/{owner}/{repo}/stargazers")
+  suspend fun getRepoStargazers(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Query("per_page") perPage: Int = 30,
+    @Query("page") page: Int = 1
+  ): List<GitHubUser>
+
+  @GET("repos/{owner}/{repo}/forks")
+  suspend fun getRepoForks(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Query("sort") sort: String = "newest",
+    @Query("per_page") perPage: Int = 30,
+    @Query("page") page: Int = 1
+  ): List<GitHubRepo>
+
+  @GET("repos/{owner}/{repo}/tags")
+  suspend fun getRepoTags(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Query("per_page") perPage: Int = 50
+  ): List<GitHubTag>
+
+  @Streaming
+  @GET("repos/{owner}/{repo}/zipball/{ref}")
+  suspend fun downloadRepoZipball(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("ref", encoded = true) ref: String
+  ): Response<ResponseBody>
+
+  // PR branch update & expanded security alerts
+  @PUT("repos/{owner}/{repo}/pulls/{pull_number}/update-branch")
+  suspend fun updatePullBranch(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("pull_number") pullNumber: Int,
+    @Body request: UpdatePullBranchRequest = UpdatePullBranchRequest()
+  ): Response<UpdatePullBranchResponse>
+
+  @GET("repos/{owner}/{repo}/code-scanning/alerts")
+  suspend fun getCodeScanningAlerts(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Query("state") state: String = "open",
+    @Query("per_page") perPage: Int = 25
+  ): List<CodeScanningAlert>
+
+  @GET("repos/{owner}/{repo}/secret-scanning/alerts")
+  suspend fun getSecretScanningAlerts(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Query("state") state: String = "open",
+    @Query("per_page") perPage: Int = 25
+  ): List<SecretScanningAlert>
 
   companion object {
     private const val BASE_URL = "https://api.github.com/"

@@ -8,6 +8,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.ai.ChatMessage
+import com.example.data.ai.ChatRole
+import com.example.data.local.AiChatHistoryStore
+import com.example.data.local.AiChatSession
 import com.example.data.local.BookmarkEntity
 import com.example.data.local.BookmarksOfflineRepository
 import com.example.data.local.CodeFontScale
@@ -16,7 +20,10 @@ import com.example.data.local.SavedAccount
 import com.example.data.local.SettingsRepository
 import com.example.data.local.StartTab
 import com.example.data.local.ThemeMode
+import com.example.data.model.CodeScanningAlert
 import com.example.data.model.GitHubContentItem
+import com.example.data.model.GitHubTag
+import com.example.data.model.SecretScanningAlert
 import com.example.data.util.DeepLinkParser
 import com.example.data.util.GitHubFormatters
 import com.example.notifications.AppShortcutsManager
@@ -238,5 +245,56 @@ class GitPulseUnitAndRobolectricTest {
   fun `dynamic app shortcuts sync safely`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     AppShortcutsManager.syncDynamicShortcuts(context, listOf("JetBrains/kotlin", "square/okhttp"))
+  }
+
+  @Test
+  fun `ai chat history store saves reloads deletes and clears sessions with repo context`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val store = AiChatHistoryStore(context)
+    store.clearAll()
+
+    val older = AiChatSession(
+      id = "s1",
+      title = "kotlin · Coroutines",
+      repoContextName = "JetBrains/kotlin",
+      repoContextSummary = "Repositorio: JetBrains/kotlin",
+      messages = listOf(
+        ChatMessage(id = "m1", role = ChatRole.USER, text = "¿Qué es Flow?"),
+        ChatMessage(id = "m2", role = ChatRole.MODEL, text = "Es un flujo asíncrono.")
+      ),
+      updatedAt = 1000L
+    )
+    val newer = AiChatSession(
+      id = "s2",
+      title = "Git merge",
+      messages = listOf(ChatMessage(id = "m3", role = ChatRole.USER, text = "Git rebase vs merge")),
+      updatedAt = 2000L
+    )
+
+    store.saveSession(older)
+    val loaded = store.saveSession(newer)
+    assertEquals(2, loaded.size)
+    assertEquals("s2", loaded.first().id)
+
+    val reloaded = store.loadSessions()
+    assertEquals(2, reloaded.size)
+    assertEquals("JetBrains/kotlin", reloaded[1].repoContextName)
+    assertEquals(2, reloaded[1].messages.size)
+
+    val afterDelete = store.deleteSession("s2")
+    assertEquals(1, afterDelete.size)
+    assertEquals("s1", afterDelete.first().id)
+
+    assertTrue(store.clearAll().isEmpty())
+  }
+
+  @Test
+  fun `tag and expanded security alert models hold expected fields`() {
+    val tag = GitHubTag(name = "v2.0.0", zipballUrl = "https://api.github.com/repos/a/b/zipball/v2.0.0")
+    val codeAlert = CodeScanningAlert(number = 7, state = "open")
+    val secretAlert = SecretScanningAlert(number = 3, secretTypeDisplayName = "GitHub PAT")
+    assertEquals("v2.0.0", tag.name)
+    assertEquals(7, codeAlert.number)
+    assertEquals("GitHub PAT", secretAlert.secretTypeDisplayName)
   }
 }

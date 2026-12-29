@@ -283,7 +283,11 @@ fun GitPulseApp(
         )
       }
       composable(Screen.AiHub.route) {
-        AiHubScreen()
+        AiHubScreen(
+          apiService = apiService,
+          settingsRepository = settingsRepository,
+          bookmarks = bookmarks
+        )
       }
       composable(Screen.Settings.route) {
         SettingsScreen(

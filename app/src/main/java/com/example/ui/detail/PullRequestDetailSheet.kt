@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -94,7 +95,9 @@ import com.example.data.model.GitHubLabel
 import com.example.data.model.GitHubPullRequestDetail
 import com.example.data.model.GitHubPullRequestFile
 import com.example.data.model.GitHubPullReviewComment
+import com.example.data.model.GraphQLRequest
 import com.example.data.model.UpdateIssueRequest
+import com.example.data.model.UpdatePullBranchRequest
 import com.example.data.remote.GitHubApiService
 import com.example.data.util.GitHubFormatters
 import com.example.ui.components.MarkdownView
@@ -146,6 +149,8 @@ fun PullRequestDetailSheet(
   var isTogglingState by remember { mutableStateOf(false) }
   var isLocked by remember(issue.id) { mutableStateOf(issue.isLocked) }
   var isTogglingLock by remember(issue.id) { mutableStateOf(false) }
+  var isMarkingReady by remember(issue.id) { mutableStateOf(false) }
+  var isUpdatingBranch by remember(issue.id) { mutableStateOf(false) }
   var aiReviewState by remember(issue.id) { mutableStateOf<AiUiState>(AiUiState.Idle) }
   var showReviewDialog by remember { mutableStateOf(false) }
   var showMergeDialog by remember { mutableStateOf(false) }
@@ -504,6 +509,108 @@ fun PullRequestDetailSheet(
                   Icon(Icons.Default.MergeType, contentDescription = null, modifier = Modifier.size(16.dp))
                   Spacer(modifier = Modifier.width(6.dp))
                   Text(stringResource(R.string.pr_merge_action))
+                }
+              }
+
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                if (prDetail?.isDraft == true && !prDetail?.nodeId.isNullOrBlank()) {
+                  OutlinedButton(
+                    enabled = !isMarkingReady,
+                    onClick = {
+                      val nodeId = prDetail?.nodeId ?: return@OutlinedButton
+                      if (isMarkingReady) return@OutlinedButton
+                      isMarkingReady = true
+                      scope.launch {
+                        try {
+                          val mutation = """
+                            mutation(${'$'}id: ID!) {
+                              markPullRequestReadyForReview(input: { pullRequestId: ${'$'}id }) {
+                                pullRequest { id isDraft }
+                              }
+                            }
+                          """.trimIndent()
+                          val resp = apiService.executeGraphQL(
+                            GraphQLRequest(query = mutation, variables = mapOf("id" to nodeId))
+                          )
+                          if (resp.errors.isNullOrEmpty()) {
+                            prDetail = prDetail?.copy(isDraft = false)
+                            Toast.makeText(context, "PR marcado como listo para revisión", Toast.LENGTH_SHORT).show()
+                          } else {
+                            Toast.makeText(
+                              context,
+                              resp.errors.firstOrNull()?.message ?: "No se pudo quitar el estado Draft",
+                              Toast.LENGTH_SHORT
+                            ).show()
+                          }
+                        } catch (e: Exception) {
+                          Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+                        } finally {
+                          isMarkingReady = false
+                        }
+                      }
+                    },
+                    modifier = Modifier
+                      .weight(1f)
+                      .testTag("pr_mark_ready_btn")
+                  ) {
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                      text = if (isMarkingReady) "Actualizando…" else stringResource(R.string.mark_ready_review),
+                      style = MaterialTheme.typography.labelSmall,
+                      maxLines = 1
+                    )
+                  }
+                }
+
+                if (prDetail != null) {
+                  OutlinedButton(
+                    enabled = !isUpdatingBranch,
+                    onClick = {
+                      val headSha = prDetail?.head?.sha
+                      if (isUpdatingBranch) return@OutlinedButton
+                      isUpdatingBranch = true
+                      scope.launch {
+                        try {
+                          val resp = apiService.updatePullBranch(
+                            owner = owner,
+                            repo = repoName,
+                            pullNumber = issue.number,
+                            request = UpdatePullBranchRequest(expectedHeadSha = headSha)
+                          )
+                          if (resp.isSuccessful) {
+                            Toast.makeText(context, "Rama del PR actualizada", Toast.LENGTH_SHORT).show()
+                            try {
+                              val refreshed = apiService.getPullRequestDetail(owner, repoName, issue.number)
+                              prDetail = refreshed
+                              checkRuns = apiService.getCheckRuns(owner, repoName, refreshed.head.sha).checkRuns
+                            } catch (_: Exception) { }
+                          } else {
+                            val hint = if (resp.code() == 422) "No se pudo actualizar (posible conflicto o ya al día)" else "Error ${resp.code()}"
+                            Toast.makeText(context, hint, Toast.LENGTH_SHORT).show()
+                          }
+                        } catch (e: Exception) {
+                          Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+                        } finally {
+                          isUpdatingBranch = false
+                        }
+                      }
+                    },
+                    modifier = Modifier
+                      .weight(1f)
+                      .testTag("pr_update_branch_btn")
+                  ) {
+                    Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                      text = if (isUpdatingBranch) "Sincronizando…" else stringResource(R.string.update_pr_branch),
+                      style = MaterialTheme.typography.labelSmall,
+                      maxLines = 1
+                    )
+                  }
                 }
               }
             }

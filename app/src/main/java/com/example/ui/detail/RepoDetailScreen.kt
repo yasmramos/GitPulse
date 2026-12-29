@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MergeType
@@ -71,6 +72,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -107,6 +109,7 @@ import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubWorkflowRun
 import com.example.data.model.UpdateSubscriptionRequest
 import com.example.data.remote.GitHubApiService
+import com.example.data.util.DownloadsHelper
 import com.example.data.util.GitHubFormatters
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
@@ -227,6 +230,9 @@ fun RepoDetailScreen(
   var showManageLabelsDialog by remember { mutableStateOf(false) }
   var showManageMilestonesDialog by remember { mutableStateOf(false) }
   var showCollaboratorsDialog by remember { mutableStateOf(false) }
+  var showStargazersSheet by remember { mutableStateOf(false) }
+  var showForksSheet by remember { mutableStateOf(false) }
+  var isDownloadingZip by remember { mutableStateOf(false) }
 
   val context = LocalContext.current
   val readmeCache = remember(context) { ReadmeCache(context) }
@@ -730,8 +736,20 @@ fun RepoDetailScreen(
                   horizontalArrangement = Arrangement.spacedBy(14.dp),
                   verticalAlignment = Alignment.CenterVertically
                 ) {
-                  StatPill(Icons.Filled.Star, GitHubFormatters.formatCount(currentRepo.stargazersCount), GithubStarYellow)
-                  StatPill(Icons.Outlined.ForkRight, GitHubFormatters.formatCount(currentRepo.forksCount), MaterialTheme.colorScheme.onSurfaceVariant)
+                  StatPill(
+                    icon = Icons.Filled.Star,
+                    label = GitHubFormatters.formatCount(currentRepo.stargazersCount),
+                    tint = GithubStarYellow,
+                    testTag = "repo_stargazers_pill",
+                    onClick = { showStargazersSheet = true }
+                  )
+                  StatPill(
+                    icon = Icons.Outlined.ForkRight,
+                    label = GitHubFormatters.formatCount(currentRepo.forksCount),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    testTag = "repo_forks_pill",
+                    onClick = { showForksSheet = true }
+                  )
                   currentRepo.openIssuesCount?.let {
                     StatPill(Icons.Default.ErrorOutline, GitHubFormatters.formatCount(it), GithubGreenLight)
                   }
@@ -879,6 +897,47 @@ fun RepoDetailScreen(
                           contentDescription = stringResource(R.string.new_file),
                           tint = MaterialTheme.colorScheme.primary
                         )
+                      }
+                    }
+                    if (!showCodeSearch) {
+                      IconButton(
+                        enabled = !isDownloadingZip,
+                        onClick = {
+                          if (isDownloadingZip) return@IconButton
+                          isDownloadingZip = true
+                          scope.launch {
+                            try {
+                              val resp = apiService.downloadRepoZipball(owner, repoName, selectedBranch)
+                              val body = resp.body()
+                              if (resp.isSuccessful && body != null) {
+                                val savedPath = DownloadsHelper.saveToDownloads(
+                                  context = context,
+                                  rawFileName = "${repoName}-${selectedBranch}.zip",
+                                  mimeType = "application/zip",
+                                  body = body
+                                )
+                                Toast.makeText(context, "ZIP guardado en $savedPath", Toast.LENGTH_LONG).show()
+                              } else {
+                                Toast.makeText(context, "Error al descargar ZIP (${resp.code()})", Toast.LENGTH_SHORT).show()
+                              }
+                            } catch (e: Exception) {
+                              Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+                            } finally {
+                              isDownloadingZip = false
+                            }
+                          }
+                        },
+                        modifier = Modifier.testTag("repo_download_zip_btn")
+                      ) {
+                        if (isDownloadingZip) {
+                          CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                          Icon(
+                            imageVector = Icons.Default.Download,
+                            contentDescription = stringResource(R.string.download_zip),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                          )
+                        }
                       }
                     }
                     IconButton(
@@ -1620,21 +1679,56 @@ fun RepoDetailScreen(
       onDismiss = { showCollaboratorsDialog = false }
     )
   }
+
+  if (showStargazersSheet) {
+    StargazersSheet(
+      owner = owner,
+      repoName = repoName,
+      apiService = apiService,
+      onUserClick = onOwnerClick,
+      onDismiss = { showStargazersSheet = false }
+    )
+  }
+
+  if (showForksSheet) {
+    ForksSheet(
+      owner = owner,
+      repoName = repoName,
+      apiService = apiService,
+      onRepoClick = onRepoClick,
+      onDismiss = { showForksSheet = false }
+    )
+  }
 }
 
 @Composable
 private fun StatPill(
   icon: androidx.compose.ui.graphics.vector.ImageVector,
   label: String,
-  tint: Color
+  tint: Color,
+  testTag: String? = null,
+  onClick: (() -> Unit)? = null
 ) {
-  Row(verticalAlignment = Alignment.CenterVertically) {
+  val baseModifier = if (onClick != null) {
+    Modifier
+      .minimumInteractiveComponentSize()
+      .clip(MaterialTheme.shapes.small)
+      .clickable(onClick = onClick)
+      .padding(horizontal = 4.dp, vertical = 2.dp)
+  } else {
+    Modifier
+  }
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    modifier = if (testTag != null) baseModifier.testTag(testTag) else baseModifier
+  ) {
     Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
     Spacer(modifier = Modifier.width(4.dp))
     Text(
       text = label,
       style = MaterialTheme.typography.labelSmall,
-      color = MaterialTheme.colorScheme.onSurface
+      color = if (onClick != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+      fontWeight = if (onClick != null) FontWeight.SemiBold else FontWeight.Normal
     )
   }
 }

@@ -262,6 +262,7 @@ data class GitHubPullRequestBranchRef(
 @JsonClass(generateAdapter = true)
 data class GitHubPullRequestDetail(
   @Json(name = "number") val number: Int,
+  @Json(name = "node_id") val nodeId: String? = null,
   @Json(name = "title") val title: String,
   @Json(name = "state") val state: String,
   @Json(name = "body") val body: String? = null,
@@ -573,7 +574,8 @@ data class GraphQLData(
   @Json(name = "node") val node: GraphQLProjectNode? = null,
   @Json(name = "addDiscussionComment") val addDiscussionComment: AddDiscussionCommentPayload? = null,
   @Json(name = "createDiscussion") val createDiscussion: CreateDiscussionPayload? = null,
-  @Json(name = "updateProjectV2ItemFieldValue") val updateProjectV2ItemFieldValue: UpdateProjectFieldPayload? = null
+  @Json(name = "updateProjectV2ItemFieldValue") val updateProjectV2ItemFieldValue: UpdateProjectFieldPayload? = null,
+  @Json(name = "markPullRequestReadyForReview") val markPullRequestReadyForReview: MarkPullRequestReadyPayload? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -1117,4 +1119,65 @@ data class ProjectV2ItemRef(
   @Json(name = "id") val id: String? = null
 )
 
+// Repo Tags, PR Advanced Workflow & Expanded Security Alerts
+@JsonClass(generateAdapter = true)
+data class GitHubTag(
+  @Json(name = "name") val name: String,
+  @Json(name = "commit") val commit: GitHubBranchCommitRef? = null,
+  @Json(name = "zipball_url") val zipballUrl: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class MarkPullRequestReadyRef(
+  @Json(name = "id") val id: String? = null,
+  @Json(name = "isDraft") val isDraft: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class MarkPullRequestReadyPayload(
+  @Json(name = "pullRequest") val pullRequest: MarkPullRequestReadyRef? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdatePullBranchRequest(
+  @Json(name = "expected_head_sha") val expectedHeadSha: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdatePullBranchResponse(
+  @Json(name = "message") val message: String? = null,
+  @Json(name = "url") val url: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CodeScanningRule(
+  @Json(name = "id") val id: String? = null,
+  @Json(name = "name") val name: String? = null,
+  @Json(name = "severity") val severity: String? = null,
+  @Json(name = "security_severity_level") val securitySeverityLevel: String? = null,
+  @Json(name = "description") val description: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CodeScanningTool(
+  @Json(name = "name") val name: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CodeScanningAlert(
+  @Json(name = "number") val number: Int,
+  @Json(name = "state") val state: String = "open",
+  @Json(name = "html_url") val htmlUrl: String? = null,
+  @Json(name = "rule") val rule: CodeScanningRule? = null,
+  @Json(name = "tool") val tool: CodeScanningTool? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class SecretScanningAlert(
+  @Json(name = "number") val number: Int,
+  @Json(name = "state") val state: String = "open",
+  @Json(name = "secret_type_display_name") val secretTypeDisplayName: String? = null,
+  @Json(name = "secret_type") val secretType: String? = null,
+  @Json(name = "html_url") val htmlUrl: String? = null
+)
 

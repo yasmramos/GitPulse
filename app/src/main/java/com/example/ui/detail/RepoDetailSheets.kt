@@ -69,7 +69,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -108,6 +110,7 @@ import com.example.data.model.GitHubContentItem
 import com.example.data.model.GitHubIssue
 import com.example.data.model.GitHubIssueComment
 import com.example.data.model.GitHubLabel
+import com.example.data.model.GitHubTag
 import com.example.data.model.GraphQLBlameRange
 import com.example.data.model.GraphQLRequest
 import com.example.data.model.UpdateFileRequest
@@ -1015,6 +1018,23 @@ fun BranchPickerSheet(
   val scope = rememberCoroutineScope()
   var branchToDelete by remember { mutableStateOf<String?>(null) }
   var isDeleting by remember { mutableStateOf(false) }
+  var pickerTab by remember { mutableIntStateOf(0) }
+  var tags by remember(owner, repoName) { mutableStateOf<List<GitHubTag>>(emptyList()) }
+  var tagsLoaded by remember(owner, repoName) { mutableStateOf(false) }
+  var isLoadingTags by remember(owner, repoName) { mutableStateOf(false) }
+
+  LaunchedEffect(pickerTab, owner, repoName) {
+    if (pickerTab == 1 && !tagsLoaded && apiService != null && owner.isNotBlank() && repoName.isNotBlank()) {
+      isLoadingTags = true
+      try {
+        tags = apiService.getRepoTags(owner, repoName)
+      } catch (_: Exception) {
+      } finally {
+        tagsLoaded = true
+        isLoadingTags = false
+      }
+    }
+  }
 
   ModalBottomSheet(onDismissRequest = onDismiss) {
     Column(
@@ -1030,11 +1050,11 @@ fun BranchPickerSheet(
         horizontalArrangement = Arrangement.SpaceBetween
       ) {
         Text(
-          text = "Seleccionar rama",
+          text = "Cambiar rama o tag",
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.Bold
         )
-        if (canCreateBranch) {
+        if (canCreateBranch && pickerTab == 0) {
           TextButton(
             onClick = {
               onDismiss()
@@ -1048,67 +1068,158 @@ fun BranchPickerSheet(
           }
         }
       }
-      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-      LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
-        items(branches, key = { it.name }) { branch ->
-          val isSelected = branch.name == selectedBranch
-          val canDelete = canCreateBranch && apiService != null && !branch.isProtected && branch.name != defaultBranch
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .clickable {
-                onSelect(branch.name)
-                onDismiss()
-              }
-              .padding(start = 20.dp, end = if (canDelete) 8.dp else 20.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-          ) {
-            Icon(
-              Icons.Default.AccountTree,
-              contentDescription = null,
-              tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Text(
-              text = branch.name,
-              fontFamily = JetBrainsMonoFontFamily,
-              style = MaterialTheme.typography.bodyMedium,
-              fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-              color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-              modifier = Modifier.weight(1f)
-            )
-            if (branch.isProtected) {
-              Icon(
-                Icons.Default.Lock,
-                contentDescription = "Protegida",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp)
+
+      if (apiService != null && owner.isNotBlank() && repoName.isNotBlank()) {
+        SecondaryTabRow(selectedTabIndex = pickerTab) {
+          Tab(
+            selected = pickerTab == 0,
+            onClick = { pickerTab = 0 },
+            text = { Text("${stringResource(R.string.branches_tab)} (${branches.size})") }
+          )
+          Tab(
+            selected = pickerTab == 1,
+            onClick = { pickerTab = 1 },
+            text = {
+              Text(
+                if (tagsLoaded) "${stringResource(R.string.tags_tab)} (${tags.size})"
+                else stringResource(R.string.tags_tab)
               )
-              Spacer(modifier = Modifier.width(6.dp))
-            }
-            if (isSelected) {
+            },
+            modifier = Modifier.testTag("picker_tags_tab")
+          )
+        }
+      } else {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+      }
+
+      if (pickerTab == 0) {
+        LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+          items(branches, key = { it.name }) { branch ->
+            val isSelected = branch.name == selectedBranch
+            val canDelete = canCreateBranch && apiService != null && !branch.isProtected && branch.name != defaultBranch
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                  onSelect(branch.name)
+                  onDismiss()
+                }
+                .padding(start = 20.dp, end = if (canDelete) 8.dp else 20.dp, top = 10.dp, bottom = 10.dp),
+              verticalAlignment = Alignment.CenterVertically
+            ) {
               Icon(
-                Icons.Default.Check,
+                Icons.Default.AccountTree,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
+                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
               )
-            }
-            if (canDelete) {
-              IconButton(
-                onClick = { branchToDelete = branch.name },
-                modifier = Modifier.testTag("delete_branch_btn_${branch.name}")
-              ) {
+              Spacer(modifier = Modifier.width(12.dp))
+              Text(
+                text = branch.name,
+                fontFamily = JetBrainsMonoFontFamily,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+              )
+              if (branch.isProtected) {
                 Icon(
-                  Icons.Default.Delete,
-                  contentDescription = "Eliminar rama ${branch.name}",
-                  modifier = Modifier.size(18.dp),
-                  tint = MaterialTheme.colorScheme.error
+                  Icons.Default.Lock,
+                  contentDescription = "Protegida",
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+              }
+              if (isSelected) {
+                Icon(
+                  Icons.Default.Check,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary
                 )
               }
+              if (canDelete) {
+                IconButton(
+                  onClick = { branchToDelete = branch.name },
+                  modifier = Modifier.testTag("delete_branch_btn_${branch.name}")
+                ) {
+                  Icon(
+                    Icons.Default.Delete,
+                    contentDescription = "Eliminar rama ${branch.name}",
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.error
+                  )
+                }
+              }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+          }
+        }
+      } else {
+        when {
+          isLoadingTags -> Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(160.dp),
+            contentAlignment = Alignment.Center
+          ) { CircularProgressIndicator() }
+
+          tags.isEmpty() -> Text(
+            text = "Este repositorio no tiene tags.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(20.dp)
+          )
+
+          else -> LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+            items(tags, key = { it.name }) { tag ->
+              val isSelected = tag.name == selectedBranch
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .clickable {
+                    onSelect(tag.name)
+                    onDismiss()
+                  }
+                  .padding(horizontal = 20.dp, vertical = 12.dp)
+                  .testTag("tag_row_${tag.name}"),
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Icon(
+                  Icons.Default.Label,
+                  contentDescription = null,
+                  tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = tag.name,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                  )
+                  tag.commit?.sha?.take(7)?.let { shortSha ->
+                    Text(
+                      text = shortSha,
+                      fontFamily = JetBrainsMonoFontFamily,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                  }
+                }
+                if (isSelected) {
+                  Icon(
+                    Icons.Default.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                  )
+                }
+              }
+              HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
           }
-          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
       }
     }
