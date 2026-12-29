@@ -32,6 +32,7 @@ object NotificationsScheduler {
   const val CHANNEL_ID = "gitpulse_github_alerts"
   private const val NOTIFICATION_ID = 7001
   private const val INTERVAL_MS = 15L * 60L * 1000L // 15 minutes (Android minimum)
+  private const val UNREAD_PAGE_SIZE = 10
 
   fun ensureChannel(context: Context) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -67,6 +68,7 @@ object NotificationsScheduler {
   fun cancel(context: Context) {
     val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
     scheduler.cancel(JOB_ID)
+    NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
   }
 
   fun hasPermission(context: Context): Boolean =
@@ -89,17 +91,26 @@ object NotificationsScheduler {
       cacheDir = context.applicationContext.cacheDir,
       isOnline = { GitHubCacheManager.isNetworkConnected(context) }
     )
-    val unread = api.getNotifications(all = false, perPage = 10)
+    val unread = api.getNotifications(all = false, perPage = UNREAD_PAGE_SIZE)
     if (unread.isEmpty()) return 0
 
     val newest = unread.first()
-    val lastSeen = settings.getLastSeenNotificationId()
-    val shouldNotify = forceNotifyIfUnread || (newest.id != lastSeen)
+    val newestUpdatedAt = newest.updatedAt
+    val shouldNotify = NotificationAlertPolicy.shouldNotify(
+      newestUpdatedAt = newestUpdatedAt,
+      lastSeenUpdatedAt = settings.getLastSeenNotificationAt(),
+      force = forceNotifyIfUnread
+    )
     if (shouldNotify && hasPermission(context)) {
-      settings.saveLastSeenNotificationId(newest.id)
+      newestUpdatedAt?.let(settings::saveLastSeenNotificationAt)
+      val title = when {
+        unread.size == 1 -> newest.repository.fullName
+        unread.size >= UNREAD_PAGE_SIZE -> "Tienes ${UNREAD_PAGE_SIZE}+ notificaciones sin leer"
+        else -> "Tienes ${unread.size} notificaciones sin leer"
+      }
       postSystemNotification(
         context = context,
-        title = if (unread.size == 1) newest.repository.fullName else "${unread.size} notificaciones en GitHub",
+        title = title,
         body = newest.subject.title,
         repoOwner = newest.repository.owner.login,
         repoName = newest.repository.name
@@ -131,7 +142,7 @@ object NotificationsScheduler {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
     val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-      .setSmallIcon(R.mipmap.ic_launcher)
+      .setSmallIcon(R.drawable.ic_stat_gitpulse)
       .setContentTitle(title)
       .setContentText(body)
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))
