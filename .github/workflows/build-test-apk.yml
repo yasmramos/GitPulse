@@ -53,6 +53,9 @@ jobs:
           [ -f .env ] || cp .env.example .env
           chmod +x gradlew
 
+      - name: Ejecutar tests unitarios y Robolectric
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
       - name: Compilar APK de pruebas (debug)
         run: ./gradlew :app:assembleDebug --no-daemon
 

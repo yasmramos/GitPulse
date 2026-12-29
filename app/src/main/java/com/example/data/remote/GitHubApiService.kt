@@ -17,6 +17,7 @@ import com.example.data.model.CreateSshKeyRequest
 import com.example.data.model.DeleteFileRequest
 import com.example.data.model.DispatchWorkflowRequest
 import com.example.data.model.EmailsPayloadRequest
+import com.example.data.model.GitHubArtifactsResponse
 import com.example.data.model.GitHubBranch
 import com.example.data.model.GitHubCheckRunsResponse
 import com.example.data.model.GitHubCodeSearchResponse
@@ -190,6 +191,7 @@ interface GitHubApiService {
     @Path("owner") owner: String,
     @Path("repo") repo: String,
     @Query("sha") sha: String? = null,
+    @Query("path") path: String? = null,
     @Query("per_page") perPage: Int = 30
   ): List<GitHubCommitItem>
 
@@ -328,20 +330,22 @@ interface GitHubApiService {
     @Path("run_id") runId: Long
   ): Response<Unit>
 
-  // Code Search inside repository
+  // Code Search inside repository or globally
   @GET("search/code")
   suspend fun searchCode(
     @Query("q") query: String,
-    @Query("per_page") perPage: Int = 25
+    @Query("per_page") perPage: Int = 25,
+    @Query("page") page: Int = 1
   ): GitHubCodeSearchResponse
 
-  // Home / My Work endpoints
+  // Home / My Work & Explore Issues/PRs endpoints
   @GET("search/issues")
   suspend fun searchIssues(
     @Query("q") query: String,
     @Query("sort") sort: String = "updated",
     @Query("order") order: String = "desc",
-    @Query("per_page") perPage: Int = 30
+    @Query("per_page") perPage: Int = 30,
+    @Query("page") page: Int = 1
   ): GitHubIssueSearchResponse
 
   @GET("user/starred")
@@ -863,6 +867,23 @@ interface GitHubApiService {
     @Path("username") username: String
   ): Response<Unit>
 
+  // Workflow Run Artifacts
+  @GET("repos/{owner}/{repo}/actions/runs/{run_id}/artifacts")
+  suspend fun getWorkflowRunArtifacts(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("run_id") runId: Long,
+    @Query("per_page") perPage: Int = 30
+  ): GitHubArtifactsResponse
+
+  @Streaming
+  @GET("repos/{owner}/{repo}/actions/artifacts/{artifact_id}/zip")
+  suspend fun downloadWorkflowArtifactZip(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("artifact_id") artifactId: Long
+  ): Response<ResponseBody>
+
   companion object {
     private const val BASE_URL = "https://api.github.com/"
 
@@ -879,7 +900,7 @@ interface GitHubApiService {
             .header("User-Agent", "GitPulse-Android/1.2")
             .header("X-GitHub-Api-Version", "2022-11-28")
           val token = tokenProvider().trim()
-          if (token.isNotEmpty()) {
+          if (token.isNotEmpty() && chain.request().url.host.endsWith("github.com")) {
             builder.header("Authorization", "Bearer $token")
           }
           chain.proceed(builder.build())

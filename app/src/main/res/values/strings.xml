@@ -140,4 +140,10 @@
     <string name="settings_start_tab">Pestaña inicial</string>
     <string name="settings_code_prefs">Visor y editor de código</string>
     <string name="settings_storage_cache">Caché y datos locales</string>
+    <string name="tab_issues_prs">Issues / PRs</string>
+    <string name="tab_code_search">Código</string>
+    <string name="workflow_artifacts">Artifacts de pruebas</string>
+    <string name="download_artifact">Descargar ZIP</string>
+    <string name="file_history">Historial del archivo</string>
+    <string name="copy_permalink">Copiar enlace</string>
 </resources>

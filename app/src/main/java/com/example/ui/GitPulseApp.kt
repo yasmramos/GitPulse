@@ -232,6 +232,9 @@ fun GitPulseApp(
           onRepoClick = { owner, repo ->
             navController.navigate("repo_detail/${Uri.encode(owner)}/${Uri.encode(repo)}")
           },
+          onOpenIssue = { owner, repo, number ->
+            navController.navigate("repo_detail/${Uri.encode(owner)}/${Uri.encode(repo)}?issue=$number")
+          },
           onUserClick = { username ->
             navController.navigate("user_profile/${Uri.encode(username)}")
           }

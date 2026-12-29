@@ -986,3 +986,22 @@ data class GitHubGpgKey(
   @Json(name = "emails") val emails: List<GitHubGpgEmail> = emptyList(),
   @Json(name = "created_at") val createdAt: String? = null
 )
+
+// Actions Artifacts
+@JsonClass(generateAdapter = true)
+data class GitHubActionArtifact(
+  @Json(name = "id") val id: Long,
+  @Json(name = "name") val name: String,
+  @Json(name = "size_in_bytes") val sizeInBytes: Long = 0,
+  @Json(name = "archive_download_url") val archiveDownloadUrl: String = "",
+  @Json(name = "expired") val expired: Boolean = false,
+  @Json(name = "created_at") val createdAt: String? = null,
+  @Json(name = "expires_at") val expiresAt: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubArtifactsResponse(
+  @Json(name = "total_count") val totalCount: Int = 0,
+  @Json(name = "artifacts") val artifacts: List<GitHubActionArtifact> = emptyList()
+)
+

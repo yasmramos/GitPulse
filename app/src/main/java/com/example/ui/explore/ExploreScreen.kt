@@ -3,6 +3,7 @@ package com.example.ui.explore
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,15 +25,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.PersonSearch
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -55,16 +63,20 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.SettingsRepository
+import com.example.data.model.GitHubCodeSearchItem
+import com.example.data.model.GitHubIssue
 import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubUser
 import com.example.data.remote.GitHubApiService
@@ -73,9 +85,13 @@ import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.RepoItemCard
 import com.example.ui.components.UserItemCard
+import com.example.ui.theme.GithubGreenLight
+import com.example.ui.theme.GithubPurple
+import com.example.ui.theme.GithubRed
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.launch
 
-enum class SearchType { REPOSITORIES, USERS }
+enum class SearchType { REPOSITORIES, USERS, ISSUES, CODE }
 
 enum class RepoSort(val apiValue: String, val labelRes: Int) {
   STARS("stars", R.string.sort_stars),
@@ -91,6 +107,7 @@ fun ExploreScreen(
   bookmarkedIds: Set<Long>,
   onToggleBookmark: (GitHubRepo) -> Unit,
   onRepoClick: (String, String) -> Unit,
+  onOpenIssue: (String, String, Int) -> Unit = { owner, repo, _ -> onRepoClick(owner, repo) },
   onUserClick: (String) -> Unit
 ) {
   var searchQuery by rememberSaveable { mutableStateOf("kotlin android") }
@@ -105,6 +122,8 @@ fun ExploreScreen(
 
   var repoResults by remember { mutableStateOf<List<GitHubRepo>>(emptyList()) }
   var userResults by remember { mutableStateOf<List<GitHubUser>>(emptyList()) }
+  var issueResults by remember { mutableStateOf<List<GitHubIssue>>(emptyList()) }
+  var codeResults by remember { mutableStateOf<List<GitHubCodeSearchItem>>(emptyList()) }
   var isLoading by remember { mutableStateOf(false) }
   var isRefreshing by remember { mutableStateOf(false) }
   var isLoadingMore by remember { mutableStateOf(false) }
@@ -160,32 +179,63 @@ fun ExploreScreen(
 
     coroutineScope.launch {
       try {
-        if (type == SearchType.REPOSITORIES) {
-          val finalQuery = buildEffectiveQuery(cleanQuery, lang, minStars, days)
-          val response = apiService.searchRepositories(
-            query = finalQuery,
-            sort = sort.apiValue,
-            page = page
-          )
-          totalCount = response.totalCount
-          repoResults = if (append) {
-            (repoResults + response.items).distinctBy { it.id }
-          } else {
-            response.items
+        when (type) {
+          SearchType.REPOSITORIES -> {
+            val finalQuery = buildEffectiveQuery(cleanQuery, lang, minStars, days)
+            val response = apiService.searchRepositories(
+              query = finalQuery,
+              sort = sort.apiValue,
+              page = page
+            )
+            totalCount = response.totalCount
+            repoResults = if (append) {
+              (repoResults + response.items).distinctBy { it.id }
+            } else {
+              response.items
+            }
           }
-        } else {
-          val response = apiService.searchUsers(query = cleanQuery, page = page)
-          totalCount = response.totalCount
-          userResults = if (append) {
-            (userResults + response.items).distinctBy { it.id }
-          } else {
-            response.items
+          SearchType.USERS -> {
+            val response = apiService.searchUsers(query = cleanQuery, page = page)
+            totalCount = response.totalCount
+            userResults = if (append) {
+              (userResults + response.items).distinctBy { it.id }
+            } else {
+              response.items
+            }
+          }
+          SearchType.ISSUES -> {
+            val response = apiService.searchIssues(query = cleanQuery, page = page)
+            totalCount = response.totalCount
+            issueResults = if (append) {
+              (issueResults + response.items).distinctBy { it.id }
+            } else {
+              response.items
+            }
+          }
+          SearchType.CODE -> {
+            if (token.isBlank()) {
+              throw IllegalStateException("GitHub exige conectar un PAT en Ajustes para buscar código globalmente.")
+            }
+            val codeQ = if (!lang.isNullOrBlank()) "$cleanQuery language:$lang" else cleanQuery
+            val response = apiService.searchCode(query = codeQ, page = page)
+            totalCount = response.totalCount
+            codeResults = if (append) {
+              (codeResults + response.items).distinctBy { "${it.repository?.fullName}:${it.path}" }
+            } else {
+              response.items
+            }
           }
         }
         currentPage = page
         if (!append) settingsRepository.addRecentSearch(cleanQuery)
       } catch (e: Exception) {
-        if (!append) errorMessage = GitHubFormatters.errorMessageSpanish(e)
+        if (!append) {
+          errorMessage = if (e is IllegalStateException && e.message?.contains("PAT") == true) {
+            e.message
+          } else {
+            GitHubFormatters.errorMessageSpanish(e)
+          }
+        }
       } finally {
         isLoading = false
         isRefreshing = false
@@ -359,6 +409,28 @@ fun ExploreScreen(
             label = { Text(stringResource(R.string.tab_users)) },
             modifier = Modifier.testTag("filter_users_chip")
           )
+          FilterChip(
+            selected = searchType == SearchType.ISSUES,
+            onClick = {
+              if (searchType != SearchType.ISSUES) {
+                searchType = SearchType.ISSUES
+                executeSearch(type = SearchType.ISSUES)
+              }
+            },
+            label = { Text(stringResource(R.string.tab_issues_prs)) },
+            modifier = Modifier.testTag("filter_issues_chip")
+          )
+          FilterChip(
+            selected = searchType == SearchType.CODE,
+            onClick = {
+              if (searchType != SearchType.CODE) {
+                searchType = SearchType.CODE
+                executeSearch(type = SearchType.CODE)
+              }
+            },
+            label = { Text(stringResource(R.string.tab_code_search)) },
+            modifier = Modifier.testTag("filter_code_chip")
+          )
 
           AnimatedVisibility(visible = searchType == SearchType.REPOSITORIES) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -523,6 +595,22 @@ fun ExploreScreen(
             modifier = Modifier.align(Alignment.Center)
           )
         }
+        searchType == SearchType.ISSUES && issueResults.isEmpty() -> {
+          EmptyStateView(
+            icon = Icons.Outlined.SearchOff,
+            title = "Sin issues o PRs",
+            subtitle = "No hay resultados globales para \"$searchQuery\".",
+            modifier = Modifier.align(Alignment.Center)
+          )
+        }
+        searchType == SearchType.CODE && codeResults.isEmpty() -> {
+          EmptyStateView(
+            icon = Icons.Outlined.SearchOff,
+            title = "Sin código encontrado",
+            subtitle = "Prueba con otro nombre de clase, función o palabra clave.",
+            modifier = Modifier.align(Alignment.Center)
+          )
+        }
         searchType == SearchType.REPOSITORIES -> {
           val canLoadMore = repoResults.size < totalCount && currentPage < 5
           LazyColumn(
@@ -549,32 +637,14 @@ fun ExploreScreen(
             }
             if (canLoadMore) {
               item {
-                Box(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                  contentAlignment = Alignment.Center
-                ) {
-                  OutlinedButton(
-                    onClick = { executeSearch(page = currentPage + 1, append = true) },
-                    enabled = !isLoadingMore,
-                    modifier = Modifier.testTag("load_more_repos_btn")
-                  ) {
-                    if (isLoadingMore) {
-                      CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp
-                      )
-                      Spacer(modifier = Modifier.width(8.dp))
-                    }
-                    Text(stringResource(R.string.load_more))
-                  }
+                LoadMoreButton(isLoadingMore = isLoadingMore, testTag = "load_more_repos_btn") {
+                  executeSearch(page = currentPage + 1, append = true)
                 }
               }
             }
           }
         }
-        else -> {
+        searchType == SearchType.USERS -> {
           val canLoadMore = userResults.size < totalCount && currentPage < 5
           LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -588,26 +658,62 @@ fun ExploreScreen(
             }
             if (canLoadMore) {
               item {
-                Box(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                  contentAlignment = Alignment.Center
-                ) {
-                  OutlinedButton(
-                    onClick = { executeSearch(page = currentPage + 1, append = true) },
-                    enabled = !isLoadingMore,
-                    modifier = Modifier.testTag("load_more_users_btn")
-                  ) {
-                    if (isLoadingMore) {
-                      CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp
-                      )
-                      Spacer(modifier = Modifier.width(8.dp))
-                    }
-                    Text(stringResource(R.string.load_more))
+                LoadMoreButton(isLoadingMore = isLoadingMore, testTag = "load_more_users_btn") {
+                  executeSearch(page = currentPage + 1, append = true)
+                }
+              }
+            }
+          }
+        }
+        searchType == SearchType.ISSUES -> {
+          val canLoadMore = issueResults.size < totalCount && currentPage < 5
+          LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            items(issueResults, key = { it.id }) { issue ->
+              GlobalIssueResultCard(
+                issue = issue,
+                onClick = {
+                  val parts = issue.repoFullName?.split("/")
+                  if (parts != null && parts.size == 2) {
+                    onOpenIssue(parts[0], parts[1], issue.number)
                   }
+                }
+              )
+            }
+            if (canLoadMore) {
+              item {
+                LoadMoreButton(isLoadingMore = isLoadingMore, testTag = "load_more_issues_btn") {
+                  executeSearch(page = currentPage + 1, append = true)
+                }
+              }
+            }
+          }
+        }
+        else -> {
+          val canLoadMore = codeResults.size < totalCount && currentPage < 5
+          LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            items(codeResults, key = { "${it.repository?.fullName}:${it.path}:${it.sha}" }) { match ->
+              GlobalCodeResultCard(
+                match = match,
+                onClick = {
+                  val parts = match.repository?.fullName?.split("/")
+                  if (parts != null && parts.size == 2) {
+                    onRepoClick(parts[0], parts[1])
+                  }
+                }
+              )
+            }
+            if (canLoadMore) {
+              item {
+                LoadMoreButton(isLoadingMore = isLoadingMore, testTag = "load_more_code_btn") {
+                  executeSearch(page = currentPage + 1, append = true)
                 }
               }
             }
@@ -617,3 +723,151 @@ fun ExploreScreen(
     }
   }
 }
+
+@Composable
+private fun LoadMoreButton(
+  isLoadingMore: Boolean,
+  testTag: String,
+  onClick: () -> Unit
+) {
+  Box(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(16.dp),
+    contentAlignment = Alignment.Center
+  ) {
+    OutlinedButton(
+      onClick = onClick,
+      enabled = !isLoadingMore,
+      modifier = Modifier.testTag(testTag)
+    ) {
+      if (isLoadingMore) {
+        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+        Spacer(modifier = Modifier.width(8.dp))
+      }
+      Text(stringResource(R.string.load_more))
+    }
+  }
+}
+
+@Composable
+private fun GlobalIssueResultCard(
+  issue: GitHubIssue,
+  onClick: () -> Unit
+) {
+  val iconTint = when {
+    issue.isPullRequest -> GithubPurple
+    issue.state == "open" -> GithubGreenLight
+    else -> GithubRed
+  }
+  val icon = when {
+    issue.isPullRequest -> Icons.Default.MergeType
+    issue.state == "open" -> Icons.Default.ErrorOutline
+    else -> Icons.Default.CheckCircle
+  }
+  Card(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(MaterialTheme.shapes.medium)
+      .clickable(onClick = onClick),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+  ) {
+    Row(
+      modifier = Modifier.padding(14.dp),
+      verticalAlignment = Alignment.Top
+    ) {
+      Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp).padding(top = 2.dp))
+      Spacer(modifier = Modifier.width(10.dp))
+      Column(modifier = Modifier.weight(1f)) {
+        issue.repoFullName?.let { fullName ->
+          Text(
+            text = "$fullName #${issue.number}",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold
+          )
+        }
+        Text(
+          text = issue.title,
+          style = MaterialTheme.typography.bodyMedium,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(3.dp))
+        val rel = GitHubFormatters.formatRelativeTime(issue.updatedAt ?: issue.createdAt)
+        val author = issue.user?.login?.let { "@$it" }.orEmpty()
+        Text(
+          text = listOfNotNull(
+            if (issue.state == "open") "Abierto" else "Cerrado",
+            author.takeIf { it.isNotEmpty() },
+            rel.takeIf { it.isNotEmpty() }
+          ).joinToString(" · "),
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+      }
+      if (issue.comments > 0) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
+          Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+          Spacer(modifier = Modifier.width(3.dp))
+          Text("${issue.comments}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun GlobalCodeResultCard(
+  match: GitHubCodeSearchItem,
+  onClick: () -> Unit
+) {
+  Card(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(MaterialTheme.shapes.medium)
+      .clickable(onClick = onClick),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+  ) {
+    Row(
+      modifier = Modifier.padding(14.dp),
+      verticalAlignment = Alignment.CenterVertically
+    ) {
+      Icon(
+        Icons.AutoMirrored.Filled.InsertDriveFile,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(20.dp)
+      )
+      Spacer(modifier = Modifier.width(12.dp))
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = match.name,
+          style = MaterialTheme.typography.bodyMedium,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis
+        )
+        Text(
+          text = match.path,
+          fontFamily = JetBrainsMonoFontFamily,
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis
+        )
+        match.repository?.fullName?.let { repoName ->
+          Text(
+            text = repoName,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary
+          )
+        }
+      }
+    }
+  }
+}
+

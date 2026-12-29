@@ -1,9 +1,15 @@
 package com.example.ui.detail
 
+import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +35,8 @@ import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircleOutline
@@ -36,7 +44,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.foundation.background
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -72,11 +79,14 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.ai.AiRepository
 import com.example.data.ai.AiUiState
+import com.example.data.model.GitHubActionArtifact
 import com.example.data.model.GitHubBranch
 import com.example.data.model.GitHubWorkflowJob
 import com.example.data.model.GitHubWorkflowRun
 import com.example.data.remote.GitHubApiService
 import com.example.data.util.GitHubFormatters
+import java.io.File
+import java.io.FileOutputStream
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.MarkdownView
@@ -286,6 +296,8 @@ private fun WorkflowRunDetailSheet(
   val scope = rememberCoroutineScope()
 
   var jobs by remember(run.id) { mutableStateOf<List<GitHubWorkflowJob>>(emptyList()) }
+  var artifacts by remember(run.id) { mutableStateOf<List<GitHubActionArtifact>>(emptyList()) }
+  var downloadingArtifactId by remember(run.id) { mutableStateOf<Long?>(null) }
   var isLoading by remember(run.id) { mutableStateOf(true) }
   var errorMsg by remember(run.id) { mutableStateOf<String?>(null) }
   var isRerunning by remember(run.id) { mutableStateOf(false) }
@@ -301,6 +313,11 @@ private fun WorkflowRunDetailSheet(
     errorMsg = null
     try {
       jobs = apiService.getWorkflowRunJobs(owner, repoName, run.id).jobs
+      artifacts = try {
+        apiService.getWorkflowRunArtifacts(owner, repoName, run.id).artifacts
+      } catch (_: Exception) {
+        emptyList()
+      }
     } catch (e: Exception) {
       errorMsg = GitHubFormatters.errorMessageSpanish(e)
     } finally {
@@ -483,6 +500,92 @@ private fun WorkflowRunDetailSheet(
           }
           is AiUiState.Error -> Text(st.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
           AiUiState.Idle -> Unit
+        }
+
+        if (artifacts.isNotEmpty()) {
+          Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.3f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f))
+          ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.FolderZip, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                  text = "${stringResource(R.string.workflow_artifacts)} (${artifacts.size})",
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Bold
+                )
+              }
+              artifacts.forEach { artifact ->
+                val isBusy = downloadingArtifactId == artifact.id
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = artifact.name,
+                      style = MaterialTheme.typography.bodySmall,
+                      fontWeight = FontWeight.SemiBold,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                      text = buildString {
+                        append(GitHubFormatters.formatBytes(artifact.sizeInBytes))
+                        if (artifact.expired) append(" · Expirado")
+                      },
+                      style = MaterialTheme.typography.labelSmall,
+                      color = if (artifact.expired) GithubRed else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                  }
+                  if (hasToken && !artifact.expired) {
+                    OutlinedButton(
+                      enabled = downloadingArtifactId == null,
+                      onClick = {
+                        downloadingArtifactId = artifact.id
+                        scope.launch {
+                          try {
+                            val savedLabel = downloadArtifactZipToDownloads(
+                              context = context,
+                              apiService = apiService,
+                              owner = owner,
+                              repoName = repoName,
+                              artifact = artifact
+                            )
+                            Toast.makeText(context, "Guardado: $savedLabel", Toast.LENGTH_LONG).show()
+                          } catch (e: Exception) {
+                            Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+                          } finally {
+                            downloadingArtifactId = null
+                          }
+                        }
+                      },
+                      modifier = Modifier.testTag("download_artifact_btn_${artifact.id}")
+                    ) {
+                      if (isBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                      } else {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                      }
+                      Spacer(modifier = Modifier.width(4.dp))
+                      Text(if (isBusy) "Bajando…" else stringResource(R.string.download_artifact), style = MaterialTheme.typography.labelSmall)
+                    }
+                  }
+                }
+              }
+              if (!hasToken) {
+                Text(
+                  text = "Conecta un PAT en Ajustes para descargar los ZIPs de pruebas.",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+              }
+            }
+          }
         }
 
         when {
@@ -687,3 +790,47 @@ private fun workflowStatusVisual(status: String, conclusion: String?): Triple<an
     conclusion == "cancelled" -> Triple(Icons.Default.Cancel, GithubAmber, "Cancelado")
     else -> Triple(Icons.Default.Schedule, GithubAmber, conclusion ?: status)
   }
+
+private suspend fun downloadArtifactZipToDownloads(
+  context: Context,
+  apiService: GitHubApiService,
+  owner: String,
+  repoName: String,
+  artifact: GitHubActionArtifact
+): String = withContext(Dispatchers.IO) {
+  val resp = apiService.downloadWorkflowArtifactZip(owner, repoName, artifact.id)
+  if (!resp.isSuccessful || resp.body() == null) {
+    throw IllegalStateException("Error HTTP ${resp.code()} al descargar artifact")
+  }
+  val safeName = artifact.name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+  val fileName = "$safeName.zip"
+  val body = resp.body()!!
+
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+    val values = ContentValues().apply {
+      put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+      put(MediaStore.Downloads.MIME_TYPE, "application/zip")
+      put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/GitPulse")
+      put(MediaStore.Downloads.IS_PENDING, 1)
+    }
+    val resolver = context.contentResolver
+    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+      ?: throw IllegalStateException("No se pudo crear archivo en Descargas")
+    resolver.openOutputStream(uri)?.use { out ->
+      body.byteStream().use { input -> input.copyTo(out) }
+    }
+    values.clear()
+    values.put(MediaStore.Downloads.IS_PENDING, 0)
+    resolver.update(uri, values, null, null)
+    "Descargas/GitPulse/$fileName"
+  } else {
+    val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+    if (!dir.exists()) dir.mkdirs()
+    val dest = File(dir, fileName)
+    FileOutputStream(dest).use { out ->
+      body.byteStream().use { input -> input.copyTo(out) }
+    }
+    dest.name
+  }
+}
+

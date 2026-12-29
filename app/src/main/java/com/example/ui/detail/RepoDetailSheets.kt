@@ -42,9 +42,11 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Label
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.OpenInBrowser
@@ -100,6 +102,7 @@ import com.example.data.model.CreateIssueRequest
 import com.example.data.model.CreateReactionRequest
 import com.example.data.model.DeleteFileRequest
 import com.example.data.model.GitHubBranch
+import com.example.data.model.GitHubCommitItem
 import com.example.data.model.GitHubContentItem
 import com.example.data.model.GitHubIssue
 import com.example.data.model.GitHubIssueComment
@@ -139,6 +142,10 @@ fun CodeViewerSheet(
   val context = LocalContext.current
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var showAiExplanation by remember(fileName) { mutableStateOf(false) }
+  var showHistory by remember(fileName) { mutableStateOf(false) }
+  var fileCommits by remember(fileName) { mutableStateOf<List<GitHubCommitItem>>(emptyList()) }
+  var isHistoryLoading by remember(fileName) { mutableStateOf(false) }
+  var historyError by remember(fileName) { mutableStateOf<String?>(null) }
   var isEditing by remember(fileName) { mutableStateOf(false) }
   var showDeleteDialog by remember(fileName) { mutableStateOf(false) }
   var isDeleting by remember(fileName) { mutableStateOf(false) }
@@ -277,7 +284,50 @@ fun CodeViewerSheet(
               )
             }
             IconButton(
-              onClick = { if (showAiExplanation) showAiExplanation = false else explainWithAi() },
+              onClick = {
+                if (showHistory) {
+                  showHistory = false
+                } else {
+                  showHistory = true
+                  showAiExplanation = false
+                  if (fileCommits.isEmpty() && apiService != null && owner.isNotBlank() && repoName.isNotBlank()) {
+                    isHistoryLoading = true
+                    historyError = null
+                    scope.launch {
+                      try {
+                        fileCommits = apiService.getCommits(
+                          owner = owner,
+                          repo = repoName,
+                          sha = branch.takeIf { it.isNotBlank() },
+                          path = fileName,
+                          perPage = 15
+                        )
+                      } catch (e: Exception) {
+                        historyError = GitHubFormatters.errorMessageSpanish(e)
+                      } finally {
+                        isHistoryLoading = false
+                      }
+                    }
+                  }
+                }
+              },
+              modifier = Modifier.testTag("code_history_toggle_btn")
+            ) {
+              Icon(
+                imageVector = Icons.Default.History,
+                contentDescription = stringResource(R.string.file_history),
+                tint = if (showHistory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+              )
+            }
+            IconButton(
+              onClick = {
+                if (showAiExplanation) {
+                  showAiExplanation = false
+                } else {
+                  showHistory = false
+                  explainWithAi()
+                }
+              },
               modifier = Modifier.testTag("explain_file_ai_btn")
             ) {
               Icon(
@@ -323,6 +373,20 @@ fun CodeViewerSheet(
           }
         }
         if (!isEditing) {
+          if (owner.isNotBlank() && repoName.isNotBlank()) {
+            IconButton(
+              onClick = {
+                val targetBranch = branch.ifBlank { "main" }
+                val permalink = "https://github.com/$owner/$repoName/blob/$targetBranch/$fileName"
+                val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clip.setPrimaryClip(ClipData.newPlainText(fileName, permalink))
+                Toast.makeText(context, "Enlace copiado", Toast.LENGTH_SHORT).show()
+              },
+              modifier = Modifier.testTag("code_copy_permalink_btn")
+            ) {
+              Icon(Icons.Default.Link, contentDescription = stringResource(R.string.copy_permalink))
+            }
+          }
           IconButton(
             onClick = {
               val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -423,6 +487,63 @@ fun CodeViewerSheet(
             .height(220.dp),
           contentAlignment = Alignment.Center
         ) { CircularProgressIndicator() }
+
+        showHistory -> {
+          Surface(
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 160.dp, max = 430.dp),
+            color = MaterialTheme.colorScheme.surface,
+            shape = MaterialTheme.shapes.small,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+          ) {
+            when {
+              isHistoryLoading -> Box(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(180.dp),
+                contentAlignment = Alignment.Center
+              ) { CircularProgressIndicator() }
+
+              historyError != null -> Text(
+                text = historyError.orEmpty(),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(14.dp)
+              )
+
+              fileCommits.isEmpty() -> Text(
+                text = "No se encontraron commits para este archivo.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(14.dp)
+              )
+
+              else -> LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(fileCommits, key = { it.sha }) { commit ->
+                  Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                      text = commit.commit.message.lines().firstOrNull().orEmpty(),
+                      style = MaterialTheme.typography.bodySmall,
+                      fontWeight = FontWeight.SemiBold,
+                      maxLines = 2,
+                      overflow = TextOverflow.Ellipsis
+                    )
+                    val author = commit.author?.login ?: commit.commit.author?.name ?: "Autor"
+                    val rel = GitHubFormatters.formatRelativeTime(commit.commit.author?.date)
+                    Text(
+                      text = listOfNotNull(commit.sha.take(7), author, rel.takeIf { it.isNotEmpty() }).joinToString(" · "),
+                      fontFamily = JetBrainsMonoFontFamily,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                  }
+                  HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(top = 6.dp))
+                }
+              }
+            }
+          }
+        }
 
         showAiExplanation -> {
           Surface(
