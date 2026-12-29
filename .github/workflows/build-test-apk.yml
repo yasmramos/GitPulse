@@ -80,7 +80,7 @@ jobs:
 
       - name: Publicar informe de Lint
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: GitPulse-lint-${{ github.run_number }}
           path: app/build/reports/lint-results-debug.*
@@ -91,7 +91,7 @@ jobs:
         run: ./gradlew :app:assembleDebug --no-daemon
 
       - name: Publicar APK en los artifacts del workflow
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: GitPulse-debug-apk-${{ github.run_number }}
           path: app/build/outputs/apk/debug/*.apk
