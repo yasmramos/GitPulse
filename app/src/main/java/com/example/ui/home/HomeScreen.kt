@@ -64,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -73,7 +74,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.ai.AiRepository
+import com.example.data.local.AppSnapshotCache
 import com.example.data.local.BookmarkEntity
+import com.example.data.local.CachedHomeSummary
 import com.example.data.local.SettingsRepository
 import com.example.data.model.GitHubOrg
 import com.example.data.model.GitHubRepo
@@ -122,6 +125,8 @@ fun HomeScreen(
   var showCreateRepoDialog by remember { mutableStateOf(false) }
   var repoSheetMode by remember { mutableStateOf<RepoListMode?>(null) }
 
+  val context = LocalContext.current
+  val snapshotCache = remember(context) { AppSnapshotCache.getInstance(context) }
   val scope = rememberCoroutineScope()
 
   fun loadHomeData(fromRefresh: Boolean = false) {
@@ -132,20 +137,53 @@ fun HomeScreen(
       openPrsCount = null
       return
     }
+    val cacheKey = "home:summary"
+    val cached = if (!fromRefresh) {
+      snapshotCache.load(cacheKey, CachedHomeSummary::class.java, freshTtlMs = 2L * 60_000L)
+    } else {
+      null
+    }
+    if (cached != null) {
+      currentUser = cached.value.user
+      orgs = cached.value.orgs
+      openIssuesCount = cached.value.openIssuesCount
+      openPrsCount = cached.value.openPrsCount
+      if (cached.isFresh) return
+    }
     if (fromRefresh) isRefreshing = true
     scope.launch {
+      var loadedUser = currentUser
+      var loadedOrgs = orgs
+      var loadedIssues = openIssuesCount
+      var loadedPrs = openPrsCount
       try {
-        currentUser = apiService.getAuthenticatedUser()
+        loadedUser = apiService.getAuthenticatedUser()
+        currentUser = loadedUser
       } catch (_: Exception) { }
       try {
-        orgs = apiService.getMyOrgs(perPage = 15)
+        loadedOrgs = apiService.getMyOrgs(perPage = 15)
+        orgs = loadedOrgs
       } catch (_: Exception) { }
       try {
-        openIssuesCount = apiService.searchIssues("is:issue is:open involves:@me", perPage = 1).totalCount
+        loadedIssues = apiService.searchIssues("is:issue is:open involves:@me", perPage = 1).totalCount
+        openIssuesCount = loadedIssues
       } catch (_: Exception) { }
       try {
-        openPrsCount = apiService.searchIssues("is:pr is:open involves:@me", perPage = 1).totalCount
+        loadedPrs = apiService.searchIssues("is:pr is:open involves:@me", perPage = 1).totalCount
+        openPrsCount = loadedPrs
       } catch (_: Exception) { }
+      if (loadedUser != null) {
+        snapshotCache.save(
+          cacheKey,
+          CachedHomeSummary(
+            user = loadedUser,
+            orgs = loadedOrgs,
+            openIssuesCount = loadedIssues,
+            openPrsCount = loadedPrs
+          ),
+          CachedHomeSummary::class.java
+        )
+      }
       isRefreshing = false
     }
   }

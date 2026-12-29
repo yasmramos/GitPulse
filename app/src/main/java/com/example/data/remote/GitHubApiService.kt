@@ -82,7 +82,11 @@ import com.example.data.model.UpdateSubscriptionRequest
 import com.example.data.model.UserSearchResponse
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
+import okhttp3.Cache
+import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.ResponseBody
 import okhttp3.logging.HttpLoggingInterceptor
@@ -988,25 +992,91 @@ interface GitHubApiService {
 
   companion object {
     private const val BASE_URL = "https://api.github.com/"
+    private const val CACHE_SIZE_BYTES = 50L * 1024L * 1024L
+    private const val MAX_STALE_SECONDS = 7 * 24 * 60 * 60
 
-    fun create(tokenProvider: () -> String): GitHubApiService {
+    fun create(
+      tokenProvider: () -> String,
+      cacheDir: File? = null,
+      isOnline: () -> Boolean = { true }
+    ): GitHubApiService {
       val logging = HttpLoggingInterceptor().apply {
         level = HttpLoggingInterceptor.Level.BASIC
       }
-      val client = OkHttpClient.Builder()
+      val offlineCacheControl = CacheControl.Builder()
+        .onlyIfCached()
+        .maxStale(MAX_STALE_SECONDS, TimeUnit.SECONDS)
+        .build()
+
+      val clientBuilder = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
-        .addInterceptor { chain ->
-          val builder = chain.request().newBuilder()
-            .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "GitPulse-Android/1.2")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-          val token = tokenProvider().trim()
-          if (token.isNotEmpty() && chain.request().url.host.endsWith("github.com")) {
-            builder.header("Authorization", "Bearer $token")
-          }
-          chain.proceed(builder.build())
+
+      if (cacheDir != null) {
+        val httpDir = File(cacheDir, "github_http_cache").apply { if (!exists()) mkdirs() }
+        clientBuilder.cache(Cache(httpDir, CACHE_SIZE_BYTES))
+      }
+
+      clientBuilder.addInterceptor { chain ->
+        var request = chain.request()
+        val builder = request.newBuilder()
+          .header("Accept", "application/vnd.github+json")
+          .header("User-Agent", "GitPulse-Android/1.2")
+          .header("X-GitHub-Api-Version", "2022-11-28")
+        val token = tokenProvider().trim()
+        if (token.isNotEmpty() && request.url.host.endsWith("github.com")) {
+          builder.header("Authorization", "Bearer $token")
         }
+
+        val isGet = request.method.equals("GET", ignoreCase = true)
+        if (cacheDir != null && isGet && !isOnline()) {
+          builder.cacheControl(offlineCacheControl)
+        }
+        request = builder.build()
+
+        try {
+          chain.proceed(request)
+        } catch (e: IOException) {
+          if (cacheDir != null && isGet) {
+            val fallbackReq = request.newBuilder()
+              .cacheControl(offlineCacheControl)
+              .build()
+            chain.proceed(fallbackReq)
+          } else {
+            throw e
+          }
+        }
+      }
+
+      if (cacheDir != null) {
+        clientBuilder.addNetworkInterceptor { chain ->
+          val request = chain.request()
+          val response = chain.proceed(request)
+          if (!request.method.equals("GET", ignoreCase = true) || !response.isSuccessful) {
+            return@addNetworkInterceptor response
+          }
+          val path = request.url.encodedPath
+          val maxAgeSeconds = when {
+            path.endsWith("/notifications") ||
+              path.endsWith("/rate_limit") ||
+              path.endsWith("/user") ||
+              path.contains("/events") ||
+              path.contains("/actions/runs") -> 20
+            path.contains("/commits/") ||
+              path.contains("/git/trees/") ||
+              path.contains("/compare/") ||
+              path.contains("/releases") -> 300
+            else -> 120
+          }
+          val visibility = if (request.header("Authorization") != null) "private" else "public"
+          response.newBuilder()
+            .removeHeader("Pragma")
+            .header("Cache-Control", "$visibility, max-age=$maxAgeSeconds")
+            .build()
+        }
+      }
+
+      val client = clientBuilder
         .addInterceptor(logging)
         .build()
 

@@ -12,9 +12,13 @@ import com.example.data.ai.ChatMessage
 import com.example.data.ai.ChatRole
 import com.example.data.local.AiChatHistoryStore
 import com.example.data.local.AiChatSession
+import com.example.data.local.AppSnapshotCache
 import com.example.data.local.BookmarkEntity
 import com.example.data.local.BookmarksOfflineRepository
+import com.example.data.local.CachedHomeSummary
+import com.example.data.local.CachedRepoSnapshot
 import com.example.data.local.CodeFontScale
+import com.example.data.local.GitHubCacheManager
 import com.example.data.local.ReadmeCache
 import com.example.data.local.SavedAccount
 import com.example.data.local.SettingsRepository
@@ -23,8 +27,11 @@ import com.example.data.local.ThemeMode
 import com.example.data.model.CodeScanningAlert
 import com.example.data.model.DeviceCodeResponse
 import com.example.data.model.GitHubContentItem
+import com.example.data.model.GitHubOrg
 import com.example.data.model.GitHubPullReviewComment
+import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubTag
+import com.example.data.model.GitHubUser
 import com.example.data.model.GraphQLRepoNode
 import com.example.data.model.OAuthTokenResponse
 import com.example.data.model.ReplyPullReviewCommentRequest
@@ -443,5 +450,76 @@ class GitPulseUnitAndRobolectricTest {
     assertEquals("1:217496500411:android:f536012642aed0b4fe519e", defaultApp.options.applicationId)
     val model = Firebase.ai.generativeModel("gemini-4-hydrogen")
     assertNotNull(model)
+  }
+
+  @Test
+  fun `app snapshot cache and github cache manager store hydrate track stats and clear`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val cache = AppSnapshotCache.getInstance(context)
+    GitHubCacheManager.clearAllCaches(context)
+
+    val owner = GitHubUser(id = 1L, login = "JetBrains", avatarUrl = "https://example.com/jb.png")
+    val repo = GitHubRepo(
+      id = 10L,
+      name = "kotlin",
+      fullName = "JetBrains/kotlin",
+      description = "The Kotlin Programming Language",
+      htmlUrl = "https://github.com/JetBrains/kotlin",
+      stargazersCount = 50000,
+      forksCount = 6000,
+      owner = owner,
+      defaultBranch = "master"
+    )
+    cache.saveRepoSnapshot(
+      owner = "JetBrains",
+      repo = "kotlin",
+      snapshot = CachedRepoSnapshot(repo = repo, readme = "# Kotlin")
+    )
+    val loadedRepo = cache.loadRepoSnapshot("JetBrains", "kotlin")
+    assertNotNull(loadedRepo)
+    assertTrue(loadedRepo!!.isFresh)
+    assertEquals("JetBrains/kotlin", loadedRepo.value.repo.fullName)
+    assertEquals("# Kotlin", loadedRepo.value.readme)
+
+    val staleLookup = cache.loadRepoSnapshot("JetBrains", "kotlin", freshTtlMs = -1L)
+    assertNotNull(staleLookup)
+    assertFalse(staleLookup!!.isFresh)
+
+    val dirItems = listOf(GitHubContentItem(name = "src", path = "src", type = "dir"))
+    cache.saveDirContents("JetBrains", "kotlin", "master", "", dirItems)
+    val loadedDir = cache.loadDirContents("JetBrains", "kotlin", "master", "")
+    assertEquals(1, loadedDir?.value?.size)
+
+    cache.saveFileContent("JetBrains", "kotlin", "master", "Main.kt", "sha_1", "fun main() {}")
+    val loadedFile = cache.loadFileContent("JetBrains", "kotlin", "master", "Main.kt")
+    assertEquals("fun main() {}", loadedFile?.value?.content)
+    assertEquals("sha_1", loadedFile?.value?.sha)
+
+    cache.save(
+      "home:summary",
+      CachedHomeSummary(
+        user = owner,
+        orgs = listOf(GitHubOrg(id = 2L, login = "kotlin")),
+        openIssuesCount = 3,
+        openPrsCount = 1
+      ),
+      CachedHomeSummary::class.java
+    )
+    val loadedHome = cache.load("home:summary", CachedHomeSummary::class.java)
+    assertEquals(3, loadedHome?.value?.openIssuesCount)
+
+    val (count, bytes) = cache.stats()
+    assertEquals(4, count)
+    assertTrue(bytes > 0L)
+
+    GitHubCacheManager.ensureCoilConfigured(context)
+    val httpMarker = java.io.File(GitHubCacheManager.httpCacheDir(context), "entry.bin")
+    httpMarker.writeText("cached_http")
+    assertTrue(GitHubCacheManager.httpCacheStats(context).first >= 1)
+
+    val removed = GitHubCacheManager.clearAllCaches(context)
+    assertTrue(removed >= 5)
+    assertEquals(0, cache.stats().first)
+    assertEquals(0, GitHubCacheManager.httpCacheStats(context).first)
   }
 }

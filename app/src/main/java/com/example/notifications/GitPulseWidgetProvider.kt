@@ -9,6 +9,7 @@ import android.content.Intent
 import android.widget.RemoteViews
 import com.example.MainActivity
 import com.example.R
+import com.example.data.local.GitHubCacheManager
 import com.example.data.local.SettingsRepository
 import com.example.data.remote.GitHubApiService
 import kotlinx.coroutines.CoroutineScope
@@ -72,7 +73,11 @@ class GitPulseWidgetProvider : AppWidgetProvider() {
 
       if (token.isNotBlank()) {
         try {
-          val api = GitHubApiService.create { token }
+          val api = GitHubApiService.create(
+            tokenProvider = { token },
+            cacheDir = context.applicationContext.cacheDir,
+            isOnline = { GitHubCacheManager.isNetworkConnected(context) }
+          )
           val unread = api.getNotifications(all = false, perPage = 30)
           unreadLine = when (unread.size) {
             0 -> "Todo al día · 0 alertas sin leer"

@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.local.AppSnapshotCache
 import com.example.data.local.SettingsRepository
 import com.example.data.model.GitHubEvent
 import com.example.data.model.GitHubNotification
@@ -109,6 +110,7 @@ fun InboxScreen(
   var showAllNotifications by remember { mutableStateOf(settingsRepository.inboxDefaultAll.value) }
   var reasonFilter by remember { mutableStateOf("all") }
 
+  val snapshotCache = remember(context) { AppSnapshotCache.getInstance(context) }
   var notifications by remember { mutableStateOf<List<GitHubNotification>>(emptyList()) }
   var trendingRepos by remember { mutableStateOf<List<GitHubRepo>>(emptyList()) }
   var myRepos by remember { mutableStateOf<List<GitHubRepo>>(emptyList()) }
@@ -129,39 +131,107 @@ fun InboxScreen(
   }
 
   fun loadSection(section: InboxSection, fromRefresh: Boolean = false) {
-    if (fromRefresh) isRefreshing = true else isLoading = true
     errorMessage = null
+    val notifKey = "inbox:notifications:all=$showAllNotifications"
+    val eventsKey = "inbox:events"
+    val trendingKey = "inbox:trending:${recentDateIso(7)}"
+    val myReposKey = "inbox:my_repos"
+
+    val hasCachedFallback = when (section) {
+      InboxSection.NOTIFICATIONS -> {
+        if (!hasToken) {
+          isLoading = false
+          isRefreshing = false
+          return
+        }
+        val cachedNotifs = if (!fromRefresh) {
+          snapshotCache.loadList(notifKey, GitHubNotification::class.java, freshTtlMs = 60_000L)
+        } else null
+        val cachedEvents = if (!fromRefresh) {
+          snapshotCache.loadList(eventsKey, GitHubEvent::class.java, freshTtlMs = 2L * 60_000L)
+        } else null
+        if (cachedNotifs != null) {
+          notifications = cachedNotifs.value
+          if (cachedEvents != null) events = cachedEvents.value
+          isLoading = false
+          if (cachedNotifs.isFresh) return
+          true
+        } else {
+          false
+        }
+      }
+      InboxSection.TRENDING -> {
+        val cachedTrending = if (!fromRefresh) {
+          snapshotCache.loadList(trendingKey, GitHubRepo::class.java, freshTtlMs = 10L * 60_000L)
+        } else null
+        if (cachedTrending != null) {
+          trendingRepos = cachedTrending.value
+          isLoading = false
+          if (cachedTrending.isFresh) return
+          true
+        } else {
+          false
+        }
+      }
+      InboxSection.MY_REPOS -> {
+        if (!hasToken) {
+          isLoading = false
+          isRefreshing = false
+          return
+        }
+        val cachedMine = if (!fromRefresh) {
+          snapshotCache.loadList(myReposKey, GitHubRepo::class.java, freshTtlMs = 3L * 60_000L)
+        } else null
+        if (cachedMine != null) {
+          myRepos = cachedMine.value
+          isLoading = false
+          if (cachedMine.isFresh) return
+          true
+        } else {
+          false
+        }
+      }
+    }
+
+    if (fromRefresh) isRefreshing = true else if (!hasCachedFallback) isLoading = true
+
     scope.launch {
       try {
         when (section) {
           InboxSection.NOTIFICATIONS -> {
-            if (hasToken) {
-              notifications = apiService.getNotifications(all = showAllNotifications)
-              try {
-                val me = apiService.getAuthenticatedUser()
-                events = apiService.getReceivedEvents(me.login, perPage = 15)
-              } catch (_: Exception) {
-                // Events are supplementary
-              }
+            val freshNotifs = apiService.getNotifications(all = showAllNotifications)
+            notifications = freshNotifs
+            snapshotCache.saveList(notifKey, freshNotifs, GitHubNotification::class.java)
+            try {
+              val me = apiService.getAuthenticatedUser()
+              val freshEvents = apiService.getReceivedEvents(me.login, perPage = 15)
+              events = freshEvents
+              snapshotCache.saveList(eventsKey, freshEvents, GitHubEvent::class.java)
+            } catch (_: Exception) {
+              // Events are supplementary
             }
           }
           InboxSection.TRENDING -> {
             val query = "created:>${recentDateIso(7)} stars:>5"
-            trendingRepos = apiService.searchRepositories(
+            val freshTrending = apiService.searchRepositories(
               query = query,
               sort = "stars",
               order = "desc",
               perPage = 25
             ).items
+            trendingRepos = freshTrending
+            snapshotCache.saveList(trendingKey, freshTrending, GitHubRepo::class.java)
           }
           InboxSection.MY_REPOS -> {
-            if (hasToken) {
-              myRepos = apiService.getMyRepos(sort = "pushed", perPage = 30)
-            }
+            val freshMine = apiService.getMyRepos(sort = "pushed", perPage = 30)
+            myRepos = freshMine
+            snapshotCache.saveList(myReposKey, freshMine, GitHubRepo::class.java)
           }
         }
       } catch (e: Exception) {
-        errorMessage = GitHubFormatters.errorMessageSpanish(e)
+        if (!hasCachedFallback) {
+          errorMessage = GitHubFormatters.errorMessageSpanish(e)
+        }
       } finally {
         isLoading = false
         isRefreshing = false
@@ -193,6 +263,11 @@ fun InboxScreen(
                 try {
                   apiService.markAllNotificationsRead()
                   notifications = notifications.map { it.copy(unread = false) }
+                  snapshotCache.saveList(
+                    "inbox:notifications:all=$showAllNotifications",
+                    notifications,
+                    GitHubNotification::class.java
+                  )
                 } catch (_: Exception) { }
               }
             },
@@ -286,7 +361,7 @@ fun InboxScreen(
         }
         errorMessage != null -> ErrorStateView(
           message = errorMessage.orEmpty(),
-          onRetry = { loadSection(selectedSection) },
+          onRetry = { loadSection(selectedSection, fromRefresh = true) },
           modifier = Modifier.align(Alignment.Center)
         )
         selectedSection == InboxSection.TRENDING -> {
@@ -421,6 +496,11 @@ fun InboxScreen(
                         notifications = notifications.map {
                           if (it.id == notif.id) it.copy(unread = false) else it
                         }
+                        snapshotCache.saveList(
+                          "inbox:notifications:all=$showAllNotifications",
+                          notifications,
+                          GitHubNotification::class.java
+                        )
                       } catch (_: Exception) { }
                     }
                   },
@@ -430,6 +510,11 @@ fun InboxScreen(
                         val resp = apiService.unsubscribeNotificationThread(notif.id)
                         if (resp.isSuccessful) {
                           notifications = notifications.filterNot { it.id == notif.id }
+                          snapshotCache.saveList(
+                            "inbox:notifications:all=$showAllNotifications",
+                            notifications,
+                            GitHubNotification::class.java
+                          )
                           Toast.makeText(context, "Hilo silenciado", Toast.LENGTH_SHORT).show()
                         } else {
                           Toast.makeText(context, "No se pudo silenciar (${resp.code()})", Toast.LENGTH_SHORT).show()

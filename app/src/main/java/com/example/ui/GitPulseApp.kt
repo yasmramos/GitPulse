@@ -48,6 +48,7 @@ import com.example.data.ai.AiRepository
 import com.example.data.ai.FirebaseAiRepository
 import com.example.data.local.BookmarkDatabase
 import com.example.data.local.BookmarkEntity
+import com.example.data.local.GitHubCacheManager
 import com.example.data.local.SettingsRepository
 import com.example.data.local.StartTab
 import com.example.data.model.GitHubRepo
@@ -85,8 +86,12 @@ fun GitPulseApp(
 ) {
   val navController = rememberNavController()
   val context = LocalContext.current
-  val apiService = remember(settingsRepository) {
-    GitHubApiService.create(tokenProvider = { settingsRepository.currentToken() })
+  val apiService = remember(settingsRepository, context) {
+    GitHubApiService.create(
+      tokenProvider = { settingsRepository.currentToken() },
+      cacheDir = context.applicationContext.cacheDir,
+      isOnline = { GitHubCacheManager.isNetworkConnected(context) }
+    )
   }
 
   val items = remember {

@@ -95,7 +95,9 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.ai.AiRepository
 import com.example.data.ai.AiUiState
+import com.example.data.local.AppSnapshotCache
 import com.example.data.local.BookmarksOfflineRepository
+import com.example.data.local.CachedRepoSnapshot
 import com.example.data.local.ReadmeCache
 import com.example.data.local.SettingsRepository
 import com.example.data.model.GitHubBranch
@@ -238,12 +240,30 @@ fun RepoDetailScreen(
   val context = LocalContext.current
   val readmeCache = remember(context) { ReadmeCache(context) }
   val offlineRepo = remember(context) { BookmarksOfflineRepository(context) }
+  val snapshotCache = remember(context) { AppSnapshotCache.getInstance(context) }
   val scope = rememberCoroutineScope()
 
-  fun loadRepository() {
-    isLoading = true
+  fun loadRepository(forceRefresh: Boolean = false) {
     errorMessage = null
     isReadmeOfflineCopy = false
+
+    val cachedSnapshot = if (!forceRefresh) snapshotCache.loadRepoSnapshot(owner, repoName) else null
+    if (cachedSnapshot != null) {
+      repo = cachedSnapshot.value.repo
+      selectedBranch = cachedSnapshot.value.repo.defaultBranch ?: "main"
+      if (cachedSnapshot.value.branches.isNotEmpty()) {
+        branches = cachedSnapshot.value.branches
+      }
+      val cachedMd = cachedSnapshot.value.readme ?: readmeCache.load(owner, repoName)
+      if (!cachedMd.isNullOrBlank()) {
+        readmeText = cachedMd
+      }
+      isLoading = false
+      if (cachedSnapshot.isFresh) return
+    } else {
+      isLoading = true
+    }
+
     scope.launch {
       try {
         val loaded = apiService.getRepository(owner, repoName)
@@ -251,19 +271,22 @@ fun RepoDetailScreen(
         selectedBranch = loaded.defaultBranch ?: "main"
         settingsRepository.addRecentRepo(loaded.fullName)
 
+        var resolvedReadme = readmeText
         try {
           val readme = apiService.getReadme(owner, repoName, ref = selectedBranch)
           val decoded = GitHubFormatters.decodeBase64Content(readme.content)
           readmeText = decoded.ifBlank { "El archivo README está vacío." }
           if (decoded.isNotBlank()) {
+            resolvedReadme = decoded
             readmeCache.save(owner, repoName, decoded)
           }
         } catch (_: Exception) {
           val cached = readmeCache.load(owner, repoName)
           if (cached != null) {
             readmeText = cached
+            resolvedReadme = cached
             isReadmeOfflineCopy = true
-          } else {
+          } else if (readmeText.isNullOrBlank()) {
             readmeText = "Este repositorio no tiene README disponible."
           }
         }
@@ -282,13 +305,25 @@ fun RepoDetailScreen(
         try {
           branches = apiService.getBranches(owner, repoName)
         } catch (_: Exception) { }
+
+        snapshotCache.saveRepoSnapshot(
+          owner = owner,
+          repo = repoName,
+          snapshot = CachedRepoSnapshot(
+            repo = loaded,
+            branches = branches,
+            readme = resolvedReadme
+          )
+        )
       } catch (e: Exception) {
-        val cached = readmeCache.load(owner, repoName)
-        if (cached != null) {
-          readmeText = cached
-          isReadmeOfflineCopy = true
+        if (repo == null) {
+          val cached = readmeCache.load(owner, repoName)
+          if (cached != null) {
+            readmeText = cached
+            isReadmeOfflineCopy = true
+          }
+          errorMessage = GitHubFormatters.errorMessageSpanish(e)
         }
-        errorMessage = GitHubFormatters.errorMessageSpanish(e)
       } finally {
         isLoading = false
       }
@@ -379,9 +414,18 @@ fun RepoDetailScreen(
     }
   }
 
-  fun loadContents(path: String, branch: String = selectedBranch) {
-    isCodeLoading = true
+  fun loadContents(path: String, branch: String = selectedBranch, forceRefresh: Boolean = false) {
     codeError = null
+    val cachedDir = if (!forceRefresh) snapshotCache.loadDirContents(owner, repoName, branch, path) else null
+    if (cachedDir != null) {
+      contents = cachedDir.value
+      currentPath = path
+      isCodeLoading = false
+      if (cachedDir.isFresh) return
+    } else {
+      isCodeLoading = true
+    }
+
     scope.launch {
       try {
         val raw = if (path.isBlank()) {
@@ -391,16 +435,19 @@ fun RepoDetailScreen(
         }
         contents = raw.sortedWith(compareBy({ it.type != "dir" }, { it.name.lowercase() }))
         currentPath = path
+        snapshotCache.saveDirContents(owner, repoName, branch, path, contents)
         if (path.isBlank() && isBookmarked) {
           offlineRepo.saveRootContents(owner, repoName, contents)
         }
       } catch (e: Exception) {
-        val cachedRoot = if (path.isBlank()) offlineRepo.loadRootContents(owner, repoName) else null
-        if (cachedRoot != null) {
-          contents = cachedRoot
-          currentPath = ""
-        } else {
-          codeError = GitHubFormatters.errorMessageSpanish(e)
+        if (cachedDir == null) {
+          val cachedRoot = if (path.isBlank()) offlineRepo.loadRootContents(owner, repoName) else null
+          if (cachedRoot != null) {
+            contents = cachedRoot
+            currentPath = ""
+          } else {
+            codeError = GitHubFormatters.errorMessageSpanish(e)
+          }
         }
       } finally {
         isCodeLoading = false
@@ -408,20 +455,39 @@ fun RepoDetailScreen(
     }
   }
 
-  fun openFilePath(path: String, highlightQuery: String = "") {
+  fun openFilePath(path: String, highlightQuery: String = "", forceRefresh: Boolean = false) {
     viewingFileName = path
-    viewingFileContent = null
-    viewingFileSha = null
     viewingSearchHint = highlightQuery
-    isFileLoading = true
+    val cachedFile = if (!forceRefresh) {
+      snapshotCache.loadFileContent(owner, repoName, selectedBranch, path)
+    } else {
+      null
+    }
+    if (cachedFile != null) {
+      viewingFileSha = cachedFile.value.sha
+      viewingFileContent = cachedFile.value.content
+      isFileLoading = false
+      if (cachedFile.isFresh) return
+    } else {
+      viewingFileContent = null
+      viewingFileSha = null
+      isFileLoading = true
+    }
+
     scope.launch {
       try {
         val response = apiService.getFileContent(owner, repoName, path, ref = selectedBranch)
         viewingFileSha = response.sha
         val decoded = GitHubFormatters.decodeBase64Content(response.content)
-        viewingFileContent = decoded.ifBlank { "Archivo binario o no legible como texto." }
+        val displayText = decoded.ifBlank { "Archivo binario o no legible como texto." }
+        viewingFileContent = displayText
+        if (decoded.isNotBlank()) {
+          snapshotCache.saveFileContent(owner, repoName, selectedBranch, path, response.sha, displayText)
+        }
       } catch (e: Exception) {
-        viewingFileContent = GitHubFormatters.errorMessageSpanish(e)
+        if (cachedFile == null) {
+          viewingFileContent = GitHubFormatters.errorMessageSpanish(e)
+        }
       } finally {
         isFileLoading = false
       }
@@ -451,62 +517,103 @@ fun RepoDetailScreen(
     }
   }
 
-  fun loadCommits(branch: String = selectedBranch) {
-    isCommitsLoading = true
+  fun loadCommits(branch: String = selectedBranch, forceRefresh: Boolean = false) {
     commitsError = null
+    val cacheKey = "commits:${owner.lowercase()}/${repoName.lowercase()}:$branch"
+    val cached = if (!forceRefresh) snapshotCache.loadList(cacheKey, GitHubCommitItem::class.java) else null
+    if (cached != null) {
+      commits = cached.value
+      isCommitsLoading = false
+      if (cached.isFresh) return
+    } else {
+      isCommitsLoading = true
+    }
     scope.launch {
       try {
-        commits = apiService.getCommits(owner, repoName, sha = branch)
+        val fresh = apiService.getCommits(owner, repoName, sha = branch)
+        commits = fresh
+        snapshotCache.saveList(cacheKey, fresh, GitHubCommitItem::class.java)
       } catch (e: Exception) {
-        commitsError = GitHubFormatters.errorMessageSpanish(e)
+        if (cached == null) commitsError = GitHubFormatters.errorMessageSpanish(e)
       } finally {
         isCommitsLoading = false
       }
     }
   }
 
-  fun loadIssues(state: String) {
-    isIssuesLoading = true
+  fun loadIssues(state: String, forceRefresh: Boolean = false) {
     issuesError = null
+    val cacheKey = "issues:${owner.lowercase()}/${repoName.lowercase()}:$state"
+    val cached = if (!forceRefresh) snapshotCache.loadList(cacheKey, GitHubIssue::class.java) else null
+    if (cached != null) {
+      issues = cached.value
+      issueState = state
+      isIssuesLoading = false
+      if (cached.isFresh) return
+    } else {
+      isIssuesLoading = true
+    }
     scope.launch {
       try {
-        issues = apiService.getIssues(owner, repoName, state = state, perPage = 50)
+        val fresh = apiService.getIssues(owner, repoName, state = state, perPage = 50)
+        issues = fresh
         issueState = state
+        snapshotCache.saveList(cacheKey, fresh, GitHubIssue::class.java)
         if (repoLabels.isEmpty()) {
           try {
             repoLabels = apiService.getRepoLabels(owner, repoName)
           } catch (_: Exception) { }
         }
       } catch (e: Exception) {
-        issuesError = GitHubFormatters.errorMessageSpanish(e)
+        if (cached == null) issuesError = GitHubFormatters.errorMessageSpanish(e)
       } finally {
         isIssuesLoading = false
       }
     }
   }
 
-  fun loadWorkflowRuns() {
-    isActionsLoading = true
+  fun loadWorkflowRuns(forceRefresh: Boolean = false) {
     actionsError = null
+    val cacheKey = "workflows:${owner.lowercase()}/${repoName.lowercase()}"
+    val cached = if (!forceRefresh) snapshotCache.loadList(cacheKey, GitHubWorkflowRun::class.java) else null
+    if (cached != null) {
+      workflowRuns = cached.value
+      isActionsLoading = false
+      if (cached.isFresh) return
+    } else {
+      isActionsLoading = true
+    }
     scope.launch {
       try {
-        workflowRuns = apiService.getWorkflowRuns(owner, repoName).workflowRuns
+        val fresh = apiService.getWorkflowRuns(owner, repoName).workflowRuns
+        workflowRuns = fresh
+        snapshotCache.saveList(cacheKey, fresh, GitHubWorkflowRun::class.java)
       } catch (e: Exception) {
-        actionsError = GitHubFormatters.errorMessageSpanish(e)
+        if (cached == null) actionsError = GitHubFormatters.errorMessageSpanish(e)
       } finally {
         isActionsLoading = false
       }
     }
   }
 
-  fun loadReleases() {
-    isReleasesLoading = true
+  fun loadReleases(forceRefresh: Boolean = false) {
     releasesError = null
+    val cacheKey = "releases:${owner.lowercase()}/${repoName.lowercase()}"
+    val cached = if (!forceRefresh) snapshotCache.loadList(cacheKey, GitHubRelease::class.java) else null
+    if (cached != null) {
+      releases = cached.value
+      isReleasesLoading = false
+      if (cached.isFresh) return
+    } else {
+      isReleasesLoading = true
+    }
     scope.launch {
       try {
-        releases = apiService.getReleases(owner, repoName)
+        val fresh = apiService.getReleases(owner, repoName)
+        releases = fresh
+        snapshotCache.saveList(cacheKey, fresh, GitHubRelease::class.java)
       } catch (e: Exception) {
-        releasesError = GitHubFormatters.errorMessageSpanish(e)
+        if (cached == null) releasesError = GitHubFormatters.errorMessageSpanish(e)
       } finally {
         isReleasesLoading = false
       }
@@ -640,7 +747,7 @@ fun RepoDetailScreen(
         isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
         errorMessage != null -> ErrorStateView(
           message = errorMessage.orEmpty(),
-          onRetry = { loadRepository() },
+          onRetry = { loadRepository(forceRefresh = true) },
           modifier = Modifier.align(Alignment.Center)
         )
         repo != null -> {
@@ -1047,7 +1154,7 @@ fun RepoDetailScreen(
                       isCodeLoading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
                       }
-                      codeError != null -> ErrorStateView(message = codeError.orEmpty(), onRetry = { loadContents(currentPath) })
+                      codeError != null -> ErrorStateView(message = codeError.orEmpty(), onRetry = { loadContents(currentPath, forceRefresh = true) })
                       contents.isEmpty() -> EmptyStateView(
                         icon = Icons.Outlined.Code,
                         title = "Carpeta vacía",
@@ -1102,7 +1209,7 @@ fun RepoDetailScreen(
                 canCompareBranches = branches.size >= 2,
                 onCompareBranches = { showCompareBranchesSheet = true },
                 onCommitClick = { sha -> selectedCommitSha = sha },
-                onRetry = { loadCommits() }
+                onRetry = { loadCommits(forceRefresh = true) }
               )
 
               DetailTab.ISSUES -> {
@@ -1209,7 +1316,7 @@ fun RepoDetailScreen(
                     isIssuesLoading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                       CircularProgressIndicator()
                     }
-                    issuesError != null -> ErrorStateView(message = issuesError.orEmpty(), onRetry = { loadIssues(issueState) })
+                    issuesError != null -> ErrorStateView(message = issuesError.orEmpty(), onRetry = { loadIssues(issueState, forceRefresh = true) })
                     filteredIssues.isEmpty() -> EmptyStateView(
                       icon = Icons.Outlined.Description,
                       title = "Sin resultados",
@@ -1246,7 +1353,7 @@ fun RepoDetailScreen(
                 aiRepository = aiRepository,
                 branches = branches,
                 defaultBranch = selectedBranch,
-                onRetry = { loadWorkflowRuns() }
+                onRetry = { loadWorkflowRuns(forceRefresh = true) }
               )
 
               DetailTab.RELEASES -> ReleasesTabContent(
@@ -1260,7 +1367,7 @@ fun RepoDetailScreen(
                 onCreateReleaseClick = { showCreateReleaseDialog = true },
                 onEditRelease = if (hasToken) { { editingRelease = it } } else null,
                 onDeleteRelease = if (hasToken) { { deletingRelease = it } } else null,
-                onRetry = { loadReleases() }
+                onRetry = { loadReleases(forceRefresh = true) }
               )
 
               DetailTab.AI_SUMMARY -> {
@@ -1341,6 +1448,7 @@ fun RepoDetailScreen(
       onFileCommitted = { newContent, newSha ->
         viewingFileContent = newContent
         viewingFileSha = newSha
+        snapshotCache.saveFileContent(owner, repoName, selectedBranch, file, newSha, newContent)
         if (file.substringAfterLast('/').equals("README.md", ignoreCase = true)) {
           readmeText = newContent
           isReadmeOfflineCopy = false
@@ -1351,7 +1459,7 @@ fun RepoDetailScreen(
         viewingFileName = null
         viewingFileSha = null
         viewingSearchHint = ""
-        loadContents(currentPath)
+        loadContents(currentPath, forceRefresh = true)
       },
       onSelectSibling = { sibling -> openFile(sibling) },
       onDismiss = {
@@ -1377,8 +1485,8 @@ fun RepoDetailScreen(
           val fallback = repo?.defaultBranch ?: branches.firstOrNull()?.name ?: "main"
           selectedBranch = fallback
           currentPath = ""
-          loadContents("", branch = fallback)
-          loadCommits(branch = fallback)
+          loadContents("", branch = fallback, forceRefresh = true)
+          loadCommits(branch = fallback, forceRefresh = true)
         }
       },
       onCreateBranchClick = { showCreateBranchDialog = true },
@@ -1456,6 +1564,7 @@ fun RepoDetailScreen(
       onCreated = { created ->
         if (issueState == "open") {
           issues = listOf(created) + issues
+          snapshotCache.saveList("issues:${owner.lowercase()}/${repoName.lowercase()}:$issueState", issues, GitHubIssue::class.java)
         }
         Toast.makeText(context, "Issue #${created.number} creado", Toast.LENGTH_SHORT).show()
       },
@@ -1473,7 +1582,7 @@ fun RepoDetailScreen(
       aiRepository = aiRepository,
       onCreated = { created ->
         Toast.makeText(context, "PR #${created.number} creado", Toast.LENGTH_SHORT).show()
-        loadIssues("open")
+        loadIssues("open", forceRefresh = true)
       },
       onDismiss = { showCreatePrDialog = false }
     )
@@ -1542,8 +1651,8 @@ fun RepoDetailScreen(
             branches = apiService.getBranches(owner, repoName)
           } catch (_: Exception) { }
         }
-        loadContents("", branch = newBranch)
-        loadCommits(branch = newBranch)
+        loadContents("", branch = newBranch, forceRefresh = true)
+        loadCommits(branch = newBranch, forceRefresh = true)
       },
       onDismiss = { showCreateBranchDialog = false }
     )
@@ -1558,7 +1667,7 @@ fun RepoDetailScreen(
       apiService = apiService,
       onCreated = { createdPath ->
         Toast.makeText(context, "Archivo \"$createdPath\" creado", Toast.LENGTH_SHORT).show()
-        loadContents(currentPath)
+        loadContents(currentPath, forceRefresh = true)
       },
       onDismiss = { showCreateFileDialog = false }
     )
@@ -1572,6 +1681,7 @@ fun RepoDetailScreen(
       aiRepository = aiRepository,
       onCreated = { created ->
         releases = listOf(created) + releases
+        snapshotCache.saveList("releases:${owner.lowercase()}/${repoName.lowercase()}", releases, GitHubRelease::class.java)
         Toast.makeText(context, "Release ${created.tagName} publicada", Toast.LENGTH_SHORT).show()
       },
       onDismiss = { showCreateReleaseDialog = false }
@@ -1586,6 +1696,7 @@ fun RepoDetailScreen(
       apiService = apiService,
       onUpdated = { updated ->
         releases = releases.map { if (it.id == updated.id) updated else it }
+        snapshotCache.saveList("releases:${owner.lowercase()}/${repoName.lowercase()}", releases, GitHubRelease::class.java)
         Toast.makeText(context, "Release ${updated.tagName} actualizada", Toast.LENGTH_SHORT).show()
       },
       onDismiss = { editingRelease = null }
@@ -1607,6 +1718,7 @@ fun RepoDetailScreen(
                 val resp = apiService.deleteRelease(owner, repoName, releaseToDelete.id)
                 if (resp.isSuccessful) {
                   releases = releases.filterNot { it.id == releaseToDelete.id }
+                  snapshotCache.saveList("releases:${owner.lowercase()}/${repoName.lowercase()}", releases, GitHubRelease::class.java)
                   Toast.makeText(context, "Release eliminada", Toast.LENGTH_SHORT).show()
                   deletingRelease = null
                 } else {
@@ -1656,6 +1768,11 @@ fun RepoDetailScreen(
       onOpenCollaborators = { showCollaboratorsDialog = true },
       onUpdated = { updated ->
         repo = updated
+        snapshotCache.saveRepoSnapshot(
+          owner = owner,
+          repo = repoName,
+          snapshot = CachedRepoSnapshot(repo = updated, branches = branches, readme = readmeText)
+        )
         Toast.makeText(context, "Ajustes del repositorio guardados", Toast.LENGTH_SHORT).show()
       },
       onDismiss = { showRepoSettingsDialog = false }

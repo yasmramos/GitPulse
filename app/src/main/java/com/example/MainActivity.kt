@@ -10,6 +10,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.GitHubCacheManager
 import com.example.data.local.SettingsRepository
 import com.example.data.local.ThemeMode
 import com.example.data.util.DeepLinkParser
@@ -23,7 +24,8 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
 
-    // Configure App Check with launch intent before any UI, ViewModels, or Firebase operations
+    // Configure persistent Coil image cache & App Check before any UI, ViewModels, or Firebase operations
+    GitHubCacheManager.ensureCoilConfigured(this)
     configureAppCheck(this, intent)
     pendingDeepLinkRoute.value = DeepLinkParser.parseIntent(intent)
 

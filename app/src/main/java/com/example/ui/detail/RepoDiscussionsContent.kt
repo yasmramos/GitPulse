@@ -63,10 +63,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.local.AppSnapshotCache
 import com.example.data.model.GitHubDiscussion
 import com.example.data.model.GraphQLDiscussionCategoryNode
 import com.example.data.model.GraphQLDiscussionComment
 import com.example.data.model.GraphQLDiscussionDetail
+import com.example.data.model.GraphQLRepoNode
 import com.example.data.model.GraphQLRequest
 import com.example.data.remote.GitHubApiService
 import com.example.data.util.GitHubFormatters
@@ -84,6 +86,7 @@ fun RepoDiscussionsTabContent(
   apiService: GitHubApiService
 ) {
   val context = LocalContext.current
+  val snapshotCache = remember(context) { AppSnapshotCache.getInstance(context) }
   val scope = rememberCoroutineScope()
 
   var repoId by remember(owner, repoName) { mutableStateOf<String?>(null) }
@@ -99,14 +102,26 @@ fun RepoDiscussionsTabContent(
   var selectedDiscussion by remember { mutableStateOf<GitHubDiscussion?>(null) }
   var showCreateDialog by remember { mutableStateOf(false) }
 
-  fun loadDiscussions() {
+  fun loadDiscussions(forceRefresh: Boolean = false) {
     if (!hasToken) {
       errorMsg = "Conecta un token de GitHub en Ajustes para consultar y publicar en Debates (API GraphQL)."
       isLoading = false
       return
     }
-    isLoading = true
     errorMsg = null
+    val cacheKey = "discussions:${owner.lowercase()}/${repoName.lowercase()}"
+    val cached = if (!forceRefresh) snapshotCache.load(cacheKey, GraphQLRepoNode::class.java) else null
+    if (cached != null) {
+      repoId = cached.value.id
+      hasDiscussionsEnabled = cached.value.hasDiscussionsEnabled
+      categories = cached.value.discussionCategories?.nodes.orEmpty().filterNotNull()
+      discussions = cached.value.discussions?.nodes.orEmpty().filterNotNull()
+      isLoading = false
+      if (cached.isFresh) return
+    } else {
+      isLoading = true
+    }
+
     scope.launch {
       try {
         val query = """
@@ -144,11 +159,12 @@ fun RepoDiscussionsTabContent(
           hasDiscussionsEnabled = repoNode.hasDiscussionsEnabled
           categories = repoNode.discussionCategories?.nodes.orEmpty().filterNotNull()
           discussions = repoNode.discussions?.nodes.orEmpty().filterNotNull()
-        } else {
+          snapshotCache.save(cacheKey, repoNode, GraphQLRepoNode::class.java)
+        } else if (cached == null) {
           errorMsg = resp.errors?.firstOrNull()?.message ?: "No se pudieron cargar los debates."
         }
       } catch (e: Exception) {
-        errorMsg = GitHubFormatters.errorMessageSpanish(e)
+        if (cached == null) errorMsg = GitHubFormatters.errorMessageSpanish(e)
       } finally {
         isLoading = false
       }
@@ -240,7 +256,7 @@ fun RepoDiscussionsTabContent(
         isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
         errorMsg != null -> ErrorStateView(
           message = errorMsg.orEmpty(),
-          onRetry = { loadDiscussions() },
+          onRetry = { loadDiscussions(forceRefresh = true) },
           modifier = Modifier.align(Alignment.Center)
         )
         !hasDiscussionsEnabled -> EmptyStateView(
@@ -333,7 +349,7 @@ fun RepoDiscussionsTabContent(
       apiService = apiService,
       onCreated = {
         Toast.makeText(context, "Debate publicado en GitHub", Toast.LENGTH_SHORT).show()
-        loadDiscussions()
+        loadDiscussions(forceRefresh = true)
       },
       onDismiss = { showCreateDialog = false }
     )

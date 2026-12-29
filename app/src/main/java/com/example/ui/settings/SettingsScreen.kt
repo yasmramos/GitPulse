@@ -80,9 +80,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.local.AppSnapshotCache
 import com.example.data.local.BookmarkEntity
 import com.example.data.local.BookmarksOfflineRepository
 import com.example.data.local.CodeFontScale
+import com.example.data.local.GitHubCacheManager
 import com.example.data.local.ReadmeCache
 import com.example.data.local.SettingsRepository
 import com.example.data.local.StartTab
@@ -106,6 +108,7 @@ fun SettingsScreen(
   val context = LocalContext.current
   val readmeCache = remember(context) { ReadmeCache(context) }
   val offlineRepo = remember(context) { BookmarksOfflineRepository(context) }
+  val snapshotCache = remember(context) { AppSnapshotCache.getInstance(context) }
 
   val savedToken by settingsRepository.token.collectAsStateWithLifecycle()
   val savedAccounts by settingsRepository.savedAccounts.collectAsStateWithLifecycle()
@@ -131,10 +134,27 @@ fun SettingsScreen(
 
   var cacheStats by remember { mutableStateOf(readmeCache.stats()) }
   var offlineStats by remember { mutableStateOf(offlineRepo.stats()) }
+  var httpStats by remember { mutableStateOf(GitHubCacheManager.httpCacheStats(context)) }
+  var imageStats by remember { mutableStateOf(GitHubCacheManager.imageCacheStats(context)) }
+  var snapshotStats by remember { mutableStateOf(snapshotCache.stats()) }
   var showEditProfileDialog by remember { mutableStateOf(false) }
   var showEmailsDialog by remember { mutableStateOf(false) }
   var showSshGpgDialog by remember { mutableStateOf(false) }
   var showBlockedUsersDialog by remember { mutableStateOf(false) }
+
+  fun refreshCacheStats() {
+    cacheStats = readmeCache.stats()
+    offlineStats = offlineRepo.stats()
+    httpStats = GitHubCacheManager.httpCacheStats(context)
+    imageStats = GitHubCacheManager.imageCacheStats(context)
+    snapshotStats = snapshotCache.stats()
+  }
+
+  fun invalidateAccountCaches() {
+    GitHubCacheManager.clearHttpCache(context)
+    snapshotCache.clear()
+    refreshCacheStats()
+  }
 
   val coroutineScope = rememberCoroutineScope()
 
@@ -431,6 +451,7 @@ fun SettingsScreen(
           Button(
             onClick = {
               settingsRepository.saveToken(tokenInput)
+              invalidateAccountCaches()
               refreshQuotaAndUser()
             },
             enabled = !isVerifying && tokenInput.isNotBlank(),
@@ -468,6 +489,7 @@ fun SettingsScreen(
               onClick = {
                 tokenInput = ""
                 settingsRepository.clearToken()
+                invalidateAccountCaches()
                 connectedUser = null
                 oauthScopes = null
                 refreshQuotaAndUser()
@@ -513,6 +535,7 @@ fun SettingsScreen(
                     onClick = {
                       if (!isActive) {
                         settingsRepository.switchAccount(acc)
+                        invalidateAccountCaches()
                         tokenInput = acc.token
                         Toast.makeText(context, "Cambiado a ${acc.label}", Toast.LENGTH_SHORT).show()
                       }
@@ -785,8 +808,14 @@ fun SettingsScreen(
               fontWeight = FontWeight.Bold
             )
           }
+          val totalCachedFiles = cacheStats.first + offlineStats.first + httpStats.first + imageStats.first + snapshotStats.first
           Text(
-            text = "READMEs en caché: ${cacheStats.first} archivos (${GitHubFormatters.formatBytes(cacheStats.second)})\nÁrboles offline de guardados: ${offlineStats.first} repos (${GitHubFormatters.formatBytes(offlineStats.second)})\nHistorial reciente: ${recentRepos.size} repos · ${recentSearches.size} búsquedas",
+            text = "Caché HTTP de red: ${httpStats.first} archivos (${GitHubFormatters.formatBytes(httpStats.second)})\n" +
+              "Caché de datos y archivos: ${snapshotStats.first} entradas (${GitHubFormatters.formatBytes(snapshotStats.second)})\n" +
+              "Caché de imágenes: ${imageStats.first} archivos (${GitHubFormatters.formatBytes(imageStats.second)})\n" +
+              "READMEs offline: ${cacheStats.first} archivos (${GitHubFormatters.formatBytes(cacheStats.second)})\n" +
+              "Árboles offline de guardados: ${offlineStats.first} repos (${GitHubFormatters.formatBytes(offlineStats.second)})\n" +
+              "Historial reciente: ${recentRepos.size} repos · ${recentSearches.size} búsquedas",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
           )
@@ -795,11 +824,10 @@ fun SettingsScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
           ) {
             OutlinedButton(
-              enabled = cacheStats.first > 0 || offlineStats.first > 0,
+              enabled = totalCachedFiles > 0,
               onClick = {
-                val removed = readmeCache.clear() + offlineRepo.clear()
-                cacheStats = readmeCache.stats()
-                offlineStats = offlineRepo.stats()
+                val removed = GitHubCacheManager.clearAllCaches(context)
+                refreshCacheStats()
                 Toast.makeText(context, "$removed archivos eliminados de caché", Toast.LENGTH_SHORT).show()
               },
               modifier = Modifier
@@ -930,6 +958,7 @@ fun SettingsScreen(
       onTokenReceived = { token ->
         tokenInput = token
         settingsRepository.saveToken(token)
+        invalidateAccountCaches()
         refreshQuotaAndUser()
         showOAuthDialog = false
         Toast.makeText(context, "Sesión OAuth conectada", Toast.LENGTH_SHORT).show()

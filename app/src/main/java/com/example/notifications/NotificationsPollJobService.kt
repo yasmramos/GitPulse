@@ -18,6 +18,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.local.GitHubCacheManager
 import com.example.data.local.SettingsRepository
 import com.example.data.remote.GitHubApiService
 import kotlinx.coroutines.CoroutineScope
@@ -80,7 +81,11 @@ object NotificationsScheduler {
     val token = settings.currentToken()
     if (token.isEmpty()) return 0
 
-    val api = GitHubApiService.create(tokenProvider = { token })
+    val api = GitHubApiService.create(
+      tokenProvider = { token },
+      cacheDir = context.applicationContext.cacheDir,
+      isOnline = { GitHubCacheManager.isNetworkConnected(context) }
+    )
     val unread = api.getNotifications(all = false, perPage = 10)
     if (unread.isEmpty()) return 0
 

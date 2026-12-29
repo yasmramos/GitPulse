@@ -72,6 +72,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.local.AppSnapshotCache
+import com.example.data.local.CachedUserProfileBundle
 import com.example.data.local.SettingsRepository
 import com.example.data.model.ContributionCalendar
 import com.example.data.model.GitHubProjectV2
@@ -120,19 +122,55 @@ fun UserProfileScreen(
   var errorMessage by remember { mutableStateOf<String?>(null) }
 
   val context = LocalContext.current
+  val snapshotCache = remember(context) { AppSnapshotCache.getInstance(context) }
   val scope = rememberCoroutineScope()
+  val profileCacheKey = "user:bundle:${username.lowercase()}"
 
-  fun loadProfile() {
-    isLoading = true
+  fun persistProfileBundle() {
+    val u = user ?: return
+    snapshotCache.save(
+      profileCacheKey,
+      CachedUserProfileBundle(
+        user = u,
+        repos = userRepos,
+        orgMembers = orgMembers,
+        orgProjects = orgProjects,
+        calendar = calendar,
+        isFollowing = isFollowing,
+        isOwnProfile = isOwnProfile
+      ),
+      CachedUserProfileBundle::class.java
+    )
+  }
+
+  fun loadProfile(forceRefresh: Boolean = false) {
     errorMessage = null
-    orgMembers = emptyList()
-    orgProjects = emptyList()
+    val cached = if (!forceRefresh) {
+      snapshotCache.load(profileCacheKey, CachedUserProfileBundle::class.java, freshTtlMs = 5L * 60_000L)
+    } else null
+    if (cached != null) {
+      val b = cached.value
+      user = b.user
+      userRepos = b.repos
+      orgMembers = b.orgMembers
+      orgProjects = b.orgProjects
+      calendar = b.calendar
+      isFollowing = b.isFollowing
+      isOwnProfile = b.isOwnProfile
+      isLoading = false
+      if (cached.isFresh) return
+    } else {
+      isLoading = true
+      orgMembers = emptyList()
+      orgProjects = emptyList()
+    }
+
     scope.launch {
       try {
         val loadedUser = apiService.getUser(username)
         user = loadedUser
         val isOrg = loadedUser.type.equals("Organization", ignoreCase = true)
-        userRepos = if (isOrg) {
+        val loadedRepos = if (isOrg) {
           try {
             apiService.getOrgRepos(username)
           } catch (_: Exception) {
@@ -141,9 +179,17 @@ fun UserProfileScreen(
         } else {
           apiService.getUserRepos(username)
         }
+        userRepos = loadedRepos
+        var loadedMembers = emptyList<GitHubUser>()
+        var loadedProjects = emptyList<GitHubProjectV2>()
+        var loadedCalendar: ContributionCalendar? = null
+        var loadedIsFollowing = isFollowing
+        var loadedIsOwn = false
+
         if (isOrg) {
           try {
-            orgMembers = apiService.getOrgPublicMembers(username, perPage = 24)
+            loadedMembers = apiService.getOrgPublicMembers(username, perPage = 24)
+            orgMembers = loadedMembers
           } catch (_: Exception) { }
           if (hasToken) {
             try {
@@ -160,20 +206,24 @@ fun UserProfileScreen(
                   }
                 }
               """.trimIndent()
-              orgProjects = apiService.executeGraphQL(GraphQLRequest(orgProjQ))
+              loadedProjects = apiService.executeGraphQL(GraphQLRequest(orgProjQ))
                 .data?.organization?.projectsV2?.nodes.orEmpty().filterNotNull()
+              orgProjects = loadedProjects
             } catch (_: Exception) { }
           }
         } else if (hasToken) {
           try {
             val me = apiService.getAuthenticatedUser()
-            isOwnProfile = me.login.equals(username, ignoreCase = true)
+            loadedIsOwn = me.login.equals(username, ignoreCase = true)
+            isOwnProfile = loadedIsOwn
           } catch (_: Exception) {
+            loadedIsOwn = false
             isOwnProfile = false
           }
-          if (!isOwnProfile) {
+          if (!loadedIsOwn) {
             try {
-              isFollowing = apiService.isFollowingUser(username).isSuccessful
+              loadedIsFollowing = apiService.isFollowingUser(username).isSuccessful
+              isFollowing = loadedIsFollowing
             } catch (_: Exception) { }
           }
           try {
@@ -196,12 +246,28 @@ fun UserProfileScreen(
                 }
               }
             """.trimIndent()
-            calendar = apiService.executeGraphQL(GraphQLRequest(gql))
+            loadedCalendar = apiService.executeGraphQL(GraphQLRequest(gql))
               .data?.user?.contributionsCollection?.contributionCalendar
+            calendar = loadedCalendar
           } catch (_: Exception) { }
         }
+        snapshotCache.save(
+          profileCacheKey,
+          CachedUserProfileBundle(
+            user = loadedUser,
+            repos = loadedRepos,
+            orgMembers = loadedMembers,
+            orgProjects = loadedProjects,
+            calendar = loadedCalendar,
+            isFollowing = loadedIsFollowing,
+            isOwnProfile = loadedIsOwn
+          ),
+          CachedUserProfileBundle::class.java
+        )
       } catch (e: Exception) {
-        errorMessage = GitHubFormatters.errorMessageSpanish(e)
+        if (cached == null) {
+          errorMessage = GitHubFormatters.errorMessageSpanish(e)
+        }
       } finally {
         isLoading = false
       }
@@ -219,6 +285,7 @@ fun UserProfileScreen(
           val next = !isFollowing
           isFollowing = next
           user = u.copy(followers = ((u.followers ?: 0) + if (next) 1 else -1).coerceAtLeast(0))
+          persistProfileBundle()
           Toast.makeText(
             context,
             if (next) "Ahora sigues a @$username" else "Dejaste de seguir a @$username",
@@ -280,7 +347,7 @@ fun UserProfileScreen(
         isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
         errorMessage != null -> ErrorStateView(
           message = errorMessage.orEmpty(),
-          onRetry = { loadProfile() },
+          onRetry = { loadProfile(forceRefresh = true) },
           modifier = Modifier.align(Alignment.Center)
         )
         user != null -> {
@@ -566,6 +633,7 @@ fun UserProfileScreen(
       apiService = apiService,
       onSaved = { updated ->
         user = updated
+        persistProfileBundle()
         Toast.makeText(context, "Perfil actualizado", Toast.LENGTH_SHORT).show()
       },
       onDismiss = { showEditProfileDialog = false }

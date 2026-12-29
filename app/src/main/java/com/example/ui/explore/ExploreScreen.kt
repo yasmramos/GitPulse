@@ -65,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -74,11 +75,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.local.AppSnapshotCache
 import com.example.data.local.SettingsRepository
 import com.example.data.model.GitHubCodeSearchItem
+import com.example.data.model.GitHubCodeSearchResponse
 import com.example.data.model.GitHubIssue
+import com.example.data.model.GitHubIssueSearchResponse
 import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubUser
+import com.example.data.model.RepoSearchResponse
+import com.example.data.model.UserSearchResponse
 import com.example.data.remote.GitHubApiService
 import com.example.data.util.GitHubFormatters
 import com.example.ui.components.EmptyStateView
@@ -129,6 +135,8 @@ fun ExploreScreen(
   var isLoadingMore by remember { mutableStateOf(false) }
   var errorMessage by remember { mutableStateOf<String?>(null) }
 
+  val context = LocalContext.current
+  val snapshotCache = remember(context) { AppSnapshotCache.getInstance(context) }
   val token by settingsRepository.token.collectAsStateWithLifecycle()
   val recentSearches by settingsRepository.recentSearches.collectAsStateWithLifecycle()
   val coroutineScope = rememberCoroutineScope()
@@ -170,8 +178,67 @@ fun ExploreScreen(
   ) {
     val cleanQuery = query.trim()
     if (cleanQuery.isEmpty() && lang == null) return
+    val canUseCache = !append && page == 1 && !fromRefresh
+    var hasCachedFallback = false
+    val repoQuery = buildEffectiveQuery(cleanQuery, lang, minStars, days)
+    val codeQuery = if (!lang.isNullOrBlank()) "$cleanQuery language:$lang" else cleanQuery
+    val repoKey = "explore:repos:${sort.apiValue}:$repoQuery"
+    val userKey = "explore:users:$cleanQuery"
+    val issueKey = "explore:issues:$cleanQuery"
+    val codeKey = "explore:code:$codeQuery"
+
+    if (canUseCache) {
+      errorMessage = null
+      when (type) {
+        SearchType.REPOSITORIES -> {
+          val cached = snapshotCache.load(repoKey, RepoSearchResponse::class.java, freshTtlMs = 5L * 60_000L)
+          if (cached != null) {
+            totalCount = cached.value.totalCount
+            repoResults = cached.value.items
+            currentPage = 1
+            isLoading = false
+            if (cached.isFresh) return
+            hasCachedFallback = true
+          }
+        }
+        SearchType.USERS -> {
+          val cached = snapshotCache.load(userKey, UserSearchResponse::class.java, freshTtlMs = 5L * 60_000L)
+          if (cached != null) {
+            totalCount = cached.value.totalCount
+            userResults = cached.value.items
+            currentPage = 1
+            isLoading = false
+            if (cached.isFresh) return
+            hasCachedFallback = true
+          }
+        }
+        SearchType.ISSUES -> {
+          val cached = snapshotCache.load(issueKey, GitHubIssueSearchResponse::class.java, freshTtlMs = 5L * 60_000L)
+          if (cached != null) {
+            totalCount = cached.value.totalCount
+            issueResults = cached.value.items
+            currentPage = 1
+            isLoading = false
+            if (cached.isFresh) return
+            hasCachedFallback = true
+          }
+        }
+        SearchType.CODE -> if (token.isNotBlank()) {
+          val cached = snapshotCache.load(codeKey, GitHubCodeSearchResponse::class.java, freshTtlMs = 5L * 60_000L)
+          if (cached != null) {
+            totalCount = cached.value.totalCount
+            codeResults = cached.value.items
+            currentPage = 1
+            isLoading = false
+            if (cached.isFresh) return
+            hasCachedFallback = true
+          }
+        }
+      }
+    }
+
     if (!append) {
-      if (fromRefresh) isRefreshing = true else isLoading = true
+      if (fromRefresh) isRefreshing = true else if (!hasCachedFallback) isLoading = true
       errorMessage = null
     } else {
       isLoadingMore = true
@@ -181,9 +248,8 @@ fun ExploreScreen(
       try {
         when (type) {
           SearchType.REPOSITORIES -> {
-            val finalQuery = buildEffectiveQuery(cleanQuery, lang, minStars, days)
             val response = apiService.searchRepositories(
-              query = finalQuery,
+              query = repoQuery,
               sort = sort.apiValue,
               page = page
             )
@@ -192,6 +258,9 @@ fun ExploreScreen(
               (repoResults + response.items).distinctBy { it.id }
             } else {
               response.items
+            }
+            if (page == 1 && !append) {
+              snapshotCache.save(repoKey, response, RepoSearchResponse::class.java)
             }
           }
           SearchType.USERS -> {
@@ -202,6 +271,9 @@ fun ExploreScreen(
             } else {
               response.items
             }
+            if (page == 1 && !append) {
+              snapshotCache.save(userKey, response, UserSearchResponse::class.java)
+            }
           }
           SearchType.ISSUES -> {
             val response = apiService.searchIssues(query = cleanQuery, page = page)
@@ -211,25 +283,30 @@ fun ExploreScreen(
             } else {
               response.items
             }
+            if (page == 1 && !append) {
+              snapshotCache.save(issueKey, response, GitHubIssueSearchResponse::class.java)
+            }
           }
           SearchType.CODE -> {
             if (token.isBlank()) {
               throw IllegalStateException("GitHub exige conectar un PAT en Ajustes para buscar código globalmente.")
             }
-            val codeQ = if (!lang.isNullOrBlank()) "$cleanQuery language:$lang" else cleanQuery
-            val response = apiService.searchCode(query = codeQ, page = page)
+            val response = apiService.searchCode(query = codeQuery, page = page)
             totalCount = response.totalCount
             codeResults = if (append) {
               (codeResults + response.items).distinctBy { "${it.repository?.fullName}:${it.path}" }
             } else {
               response.items
             }
+            if (page == 1 && !append) {
+              snapshotCache.save(codeKey, response, GitHubCodeSearchResponse::class.java)
+            }
           }
         }
         currentPage = page
         if (!append) settingsRepository.addRecentSearch(cleanQuery)
       } catch (e: Exception) {
-        if (!append) {
+        if (!append && !hasCachedFallback) {
           errorMessage = if (e is IllegalStateException && e.message?.contains("PAT") == true) {
             e.message
           } else {
@@ -575,7 +652,7 @@ fun ExploreScreen(
         errorMessage != null -> {
           ErrorStateView(
             message = errorMessage.orEmpty(),
-            onRetry = { executeSearch() },
+            onRetry = { executeSearch(fromRefresh = true) },
             modifier = Modifier.align(Alignment.Center)
           )
         }
