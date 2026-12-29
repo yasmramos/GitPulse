@@ -36,12 +36,22 @@
     <string name="theme_system">Sistema</string>
     <string name="theme_dark">Oscuro</string>
     <string name="theme_light">Claro</string>
+    <string name="nav_inbox">Buzón</string>
     <string name="tab_readme">README</string>
     <string name="tab_code">Código</string>
+    <string name="tab_commits">Commits</string>
     <string name="tab_issues">Issues</string>
+    <string name="tab_releases">Releases</string>
     <string name="tab_ai_summary">IA</string>
     <string name="issues_open">Abiertos</string>
     <string name="issues_closed">Cerrados</string>
+    <string name="new_issue">Nuevo issue</string>
     <string name="copy_code">Copiar</string>
     <string name="copied_toast">Código copiado</string>
+    <string name="inbox_title">Buzón</string>
+    <string name="inbox_notifications">Notificaciones</string>
+    <string name="inbox_trending">Tendencias</string>
+    <string name="inbox_my_repos">Mis repos</string>
+    <string name="mark_all_read">Marcar todo leído</string>
+    <string name="explain_with_ai">Explicar con IA</string>
 </resources>

@@ -73,6 +73,11 @@ interface AiRepository {
     history: List<ChatMessage>,
     userMessage: String
   ): Flow<AiUiState>
+
+  fun explainCodeFileStream(
+    fileName: String,
+    codeContent: String
+  ): Flow<AiUiState>
 }
 
 class FirebaseAiRepository : AiRepository {
@@ -274,6 +279,50 @@ class FirebaseAiRepository : AiRepository {
         e
       )
       emit(AiUiState.Error(readableErrorMessage(e, "Error al conversar con Gemini.")))
+    }
+  }
+
+  override fun explainCodeFileStream(
+    fileName: String,
+    codeContent: String
+  ): Flow<AiUiState> = flow {
+    emit(AiUiState.Loading)
+    val prompt = """
+      Eres un ingeniero senior en GitPulse. Explica EN ESPAÑOL y en Markdown el archivo '$fileName'.
+      Indica brevemente:
+      ### Propósito
+      ### Partes clave
+      ### Posibles mejoras o detalles a tener en cuenta
+
+      Código (extracto):
+      ${codeContent.take(6000)}
+    """.trimIndent()
+
+    try {
+      val fullText = runWithFallback { model ->
+        val accumulated = StringBuilder()
+        model.generateContentStream(prompt).collect { chunk ->
+          val delta = chunk.text
+          if (!delta.isNullOrEmpty()) {
+            accumulated.append(delta)
+            emit(AiUiState.Streaming(accumulated.toString()))
+          }
+        }
+        accumulated.toString()
+      }
+      if (fullText.isNotBlank()) {
+        emit(AiUiState.Success(fullText))
+      } else {
+        emit(AiUiState.Error("Gemini devolvió una respuesta vacía."))
+      }
+    } catch (e: TimeoutCancellationException) {
+      Log.e(TAG, "Explain file timed out", e)
+      emit(AiUiState.Error("Tiempo de espera agotado al explicar el archivo."))
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.e(TAG, "Explain file failed: ${e::class.simpleName}", e)
+      emit(AiUiState.Error(readableErrorMessage(e, "No se pudo explicar el archivo.")))
     }
   }
 }

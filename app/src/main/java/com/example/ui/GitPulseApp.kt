@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +49,7 @@ import com.example.ui.ai.AiHubScreen
 import com.example.ui.bookmarks.BookmarksScreen
 import com.example.ui.detail.RepoDetailScreen
 import com.example.ui.explore.ExploreScreen
+import com.example.ui.inbox.InboxScreen
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.user.UserProfileScreen
 import kotlinx.coroutines.launch
@@ -58,6 +61,7 @@ sealed class Screen(
   val unselectedIcon: ImageVector
 ) {
   data object Explore : Screen("explore", R.string.nav_explore, Icons.Filled.Search, Icons.Filled.Search)
+  data object Inbox : Screen("inbox", R.string.nav_inbox, Icons.Filled.Notifications, Icons.Outlined.Notifications)
   data object Bookmarks : Screen("bookmarks", R.string.nav_saved, Icons.Filled.Bookmark, Icons.Outlined.BookmarkBorder)
   data object AiHub : Screen("ai_hub", R.string.nav_ai, Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome)
   data object Settings : Screen("settings", R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings)
@@ -81,7 +85,7 @@ fun GitPulseApp(
   val coroutineScope = rememberCoroutineScope()
 
   val items = remember {
-    listOf(Screen.Explore, Screen.Bookmarks, Screen.AiHub, Screen.Settings)
+    listOf(Screen.Explore, Screen.Inbox, Screen.Bookmarks, Screen.AiHub, Screen.Settings)
   }
 
   fun toggleBookmark(repo: GitHubRepo) {
@@ -107,6 +111,14 @@ fun GitPulseApp(
     }
   }
 
+  fun navigateTopLevel(route: String) {
+    navController.navigate(route) {
+      popUpTo(navController.graph.startDestinationId) { saveState = true }
+      launchSingleTop = true
+      restoreState = true
+    }
+  }
+
   val navBackStackEntry by navController.currentBackStackEntryAsState()
   val currentRoute = navBackStackEntry?.destination?.route
   val isImeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -129,17 +141,9 @@ fun GitPulseApp(
                   contentDescription = label
                 )
               },
-              label = { Text(label) },
+              label = { Text(label, maxLines = 1) },
               selected = selected,
-              onClick = {
-                if (!selected) {
-                  navController.navigate(screen.route) {
-                    popUpTo(navController.graph.startDestinationId) { saveState = true }
-                    launchSingleTop = true
-                    restoreState = true
-                  }
-                }
-              }
+              onClick = { if (!selected) navigateTopLevel(screen.route) }
             )
           }
         }
@@ -163,6 +167,18 @@ fun GitPulseApp(
           onUserClick = { username ->
             navController.navigate("user_profile/${Uri.encode(username)}")
           }
+        )
+      }
+      composable(Screen.Inbox.route) {
+        InboxScreen(
+          apiService = apiService,
+          settingsRepository = settingsRepository,
+          bookmarkedIds = bookmarkedIds,
+          onToggleBookmark = { toggleBookmark(it) },
+          onRepoClick = { owner, repo ->
+            navController.navigate("repo_detail/${Uri.encode(owner)}/${Uri.encode(repo)}")
+          },
+          onOpenSettings = { navigateTopLevel(Screen.Settings.route) }
         )
       }
       composable(Screen.Bookmarks.route) {
@@ -199,6 +215,7 @@ fun GitPulseApp(
           owner = owner,
           repoName = repo,
           apiService = apiService,
+          settingsRepository = settingsRepository,
           aiRepository = aiRepository,
           isBookmarked = bookmarks.any { it.fullName.equals("$owner/$repo", ignoreCase = true) },
           onToggleBookmark = { toggleBookmark(it) },

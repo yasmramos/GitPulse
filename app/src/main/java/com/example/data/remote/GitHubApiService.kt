@@ -1,7 +1,15 @@
 package com.example.data.remote
 
+import com.example.data.model.CreateCommentRequest
+import com.example.data.model.CreateIssueRequest
+import com.example.data.model.GitHubBranch
+import com.example.data.model.GitHubCommitItem
 import com.example.data.model.GitHubContentItem
+import com.example.data.model.GitHubEvent
 import com.example.data.model.GitHubIssue
+import com.example.data.model.GitHubIssueComment
+import com.example.data.model.GitHubNotification
+import com.example.data.model.GitHubRelease
 import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubUser
 import com.example.data.model.RateLimitResponse
@@ -13,9 +21,15 @@ import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
+import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
+import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
+import retrofit2.http.PATCH
+import retrofit2.http.POST
+import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
 
@@ -46,6 +60,13 @@ interface GitHubApiService {
   @GET("user")
   suspend fun getAuthenticatedUser(): GitHubUser
 
+  @GET("user/repos")
+  suspend fun getMyRepos(
+    @Query("sort") sort: String = "pushed",
+    @Query("per_page") perPage: Int = 20,
+    @Query("affiliation") affiliation: String = "owner,collaborator,organization_member"
+  ): List<GitHubRepo>
+
   @GET("rate_limit")
   suspend fun getRateLimit(): RateLimitResponse
 
@@ -61,31 +82,63 @@ interface GitHubApiService {
     @Query("per_page") perPage: Int = 30
   ): List<GitHubRepo>
 
+  @GET("users/{username}/received_events")
+  suspend fun getReceivedEvents(
+    @Path("username") username: String,
+    @Query("per_page") perPage: Int = 30
+  ): List<GitHubEvent>
+
   @GET("repos/{owner}/{repo}/readme")
   suspend fun getReadme(
     @Path("owner") owner: String,
-    @Path("repo") repo: String
+    @Path("repo") repo: String,
+    @Query("ref") ref: String? = null
   ): ReadmeResponse
 
   @GET("repos/{owner}/{repo}/contents/{path}")
   suspend fun getContents(
     @Path("owner") owner: String,
     @Path("repo") repo: String,
-    @Path("path", encoded = true) path: String
+    @Path("path", encoded = true) path: String,
+    @Query("ref") ref: String? = null
   ): List<GitHubContentItem>
 
   @GET("repos/{owner}/{repo}/contents")
   suspend fun getRootContents(
     @Path("owner") owner: String,
-    @Path("repo") repo: String
+    @Path("repo") repo: String,
+    @Query("ref") ref: String? = null
   ): List<GitHubContentItem>
 
   @GET("repos/{owner}/{repo}/contents/{path}")
   suspend fun getFileContent(
     @Path("owner") owner: String,
     @Path("repo") repo: String,
-    @Path("path", encoded = true) path: String
+    @Path("path", encoded = true) path: String,
+    @Query("ref") ref: String? = null
   ): ReadmeResponse
+
+  @GET("repos/{owner}/{repo}/branches")
+  suspend fun getBranches(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Query("per_page") perPage: Int = 50
+  ): List<GitHubBranch>
+
+  @GET("repos/{owner}/{repo}/commits")
+  suspend fun getCommits(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Query("sha") sha: String? = null,
+    @Query("per_page") perPage: Int = 30
+  ): List<GitHubCommitItem>
+
+  @GET("repos/{owner}/{repo}/releases")
+  suspend fun getReleases(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Query("per_page") perPage: Int = 20
+  ): List<GitHubRelease>
 
   @GET("repos/{owner}/{repo}/issues")
   suspend fun getIssues(
@@ -94,6 +147,63 @@ interface GitHubApiService {
     @Query("state") state: String = "open",
     @Query("per_page") perPage: Int = 30
   ): List<GitHubIssue>
+
+  @POST("repos/{owner}/{repo}/issues")
+  suspend fun createIssue(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Body request: CreateIssueRequest
+  ): GitHubIssue
+
+  @GET("repos/{owner}/{repo}/issues/{issue_number}/comments")
+  suspend fun getIssueComments(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("issue_number") issueNumber: Int,
+    @Query("per_page") perPage: Int = 50
+  ): List<GitHubIssueComment>
+
+  @POST("repos/{owner}/{repo}/issues/{issue_number}/comments")
+  suspend fun createIssueComment(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("issue_number") issueNumber: Int,
+    @Body request: CreateCommentRequest
+  ): GitHubIssueComment
+
+  // Star / Unstar real GitHub repository
+  @GET("user/starred/{owner}/{repo}")
+  suspend fun isRepoStarred(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String
+  ): Response<Unit>
+
+  @PUT("user/starred/{owner}/{repo}")
+  suspend fun starRepo(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String
+  ): Response<Unit>
+
+  @DELETE("user/starred/{owner}/{repo}")
+  suspend fun unstarRepo(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String
+  ): Response<Unit>
+
+  // Notifications Inbox
+  @GET("notifications")
+  suspend fun getNotifications(
+    @Query("all") all: Boolean = false,
+    @Query("per_page") perPage: Int = 40
+  ): List<GitHubNotification>
+
+  @PATCH("notifications/threads/{thread_id}")
+  suspend fun markThreadRead(
+    @Path("thread_id") threadId: String
+  ): Response<Unit>
+
+  @PUT("notifications")
+  suspend fun markAllNotificationsRead(): Response<Unit>
 
   companion object {
     private const val BASE_URL = "https://api.github.com/"
@@ -108,7 +218,7 @@ interface GitHubApiService {
         .addInterceptor { chain ->
           val builder = chain.request().newBuilder()
             .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "GitPulse-Android/1.1")
+            .header("User-Agent", "GitPulse-Android/1.2")
             .header("X-GitHub-Api-Version", "2022-11-28")
           val token = tokenProvider().trim()
           if (token.isNotEmpty()) {

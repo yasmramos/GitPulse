@@ -1,13 +1,9 @@
 package com.example.ui.detail
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -32,10 +28,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.AccountTree
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MergeType
@@ -48,25 +43,25 @@ import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ForkRight
 import androidx.compose.material.icons.outlined.Gavel
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -84,12 +79,17 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.ai.AiRepository
 import com.example.data.ai.AiUiState
+import com.example.data.local.SettingsRepository
+import com.example.data.model.GitHubBranch
+import com.example.data.model.GitHubCommitItem
 import com.example.data.model.GitHubContentItem
 import com.example.data.model.GitHubIssue
+import com.example.data.model.GitHubRelease
 import com.example.data.model.GitHubRepo
 import com.example.data.remote.GitHubApiService
 import com.example.data.util.GitHubFormatters
@@ -100,13 +100,14 @@ import com.example.ui.theme.GithubGreenLight
 import com.example.ui.theme.GithubPurple
 import com.example.ui.theme.GithubRed
 import com.example.ui.theme.GithubStarYellow
-import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.launch
 
 enum class DetailTab(val labelRes: Int) {
   README(R.string.tab_readme),
   CODE(R.string.tab_code),
+  COMMITS(R.string.tab_commits),
   ISSUES(R.string.tab_issues),
+  RELEASES(R.string.tab_releases),
   AI_SUMMARY(R.string.tab_ai_summary)
 }
 
@@ -116,18 +117,29 @@ fun RepoDetailScreen(
   owner: String,
   repoName: String,
   apiService: GitHubApiService,
+  settingsRepository: SettingsRepository,
   aiRepository: AiRepository,
   isBookmarked: Boolean,
   onToggleBookmark: (GitHubRepo) -> Unit,
   onOwnerClick: (String) -> Unit,
   onBackClick: () -> Unit
 ) {
+  val token by settingsRepository.token.collectAsStateWithLifecycle()
+  val hasToken = token.isNotBlank()
+
   var repo by remember { mutableStateOf<GitHubRepo?>(null) }
+  var isStarred by remember { mutableStateOf(false) }
+  var isTogglingStar by remember { mutableStateOf(false) }
   var readmeText by remember { mutableStateOf<String?>(null) }
   var aiState by remember { mutableStateOf<AiUiState>(AiUiState.Idle) }
   var selectedTab by remember { mutableStateOf(DetailTab.README) }
   var isLoading by remember { mutableStateOf(true) }
   var errorMessage by remember { mutableStateOf<String?>(null) }
+
+  // Branches
+  var selectedBranch by remember { mutableStateOf("main") }
+  var branches by remember { mutableStateOf<List<GitHubBranch>>(emptyList()) }
+  var showBranchPicker by remember { mutableStateOf(false) }
 
   // Code Explorer State
   var currentPath by remember { mutableStateOf("") }
@@ -138,11 +150,23 @@ fun RepoDetailScreen(
   var viewingFileContent by remember { mutableStateOf<String?>(null) }
   var isFileLoading by remember { mutableStateOf(false) }
 
+  // Commits State
+  var commits by remember { mutableStateOf<List<GitHubCommitItem>>(emptyList()) }
+  var isCommitsLoading by remember { mutableStateOf(false) }
+  var commitsError by remember { mutableStateOf<String?>(null) }
+
   // Issues State
   var issueState by remember { mutableStateOf("open") }
   var issues by remember { mutableStateOf<List<GitHubIssue>>(emptyList()) }
   var isIssuesLoading by remember { mutableStateOf(false) }
   var issuesError by remember { mutableStateOf<String?>(null) }
+  var selectedIssue by remember { mutableStateOf<GitHubIssue?>(null) }
+  var showCreateIssueDialog by remember { mutableStateOf(false) }
+
+  // Releases State
+  var releases by remember { mutableStateOf<List<GitHubRelease>>(emptyList()) }
+  var isReleasesLoading by remember { mutableStateOf(false) }
+  var releasesError by remember { mutableStateOf<String?>(null) }
 
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -152,14 +176,28 @@ fun RepoDetailScreen(
     errorMessage = null
     scope.launch {
       try {
-        repo = apiService.getRepository(owner, repoName)
+        val loaded = apiService.getRepository(owner, repoName)
+        repo = loaded
+        selectedBranch = loaded.defaultBranch ?: "main"
+        settingsRepository.addRecentRepo(loaded.fullName)
+
         try {
-          val readme = apiService.getReadme(owner, repoName)
+          val readme = apiService.getReadme(owner, repoName, ref = selectedBranch)
           val decoded = GitHubFormatters.decodeBase64Content(readme.content)
           readmeText = decoded.ifBlank { "El archivo README está vacío." }
         } catch (_: Exception) {
           readmeText = "Este repositorio no tiene README disponible."
         }
+
+        if (hasToken) {
+          try {
+            isStarred = apiService.isRepoStarred(owner, repoName).isSuccessful
+          } catch (_: Exception) { }
+        }
+
+        try {
+          branches = apiService.getBranches(owner, repoName)
+        } catch (_: Exception) { }
       } catch (e: Exception) {
         errorMessage = GitHubFormatters.errorMessageSpanish(e)
       } finally {
@@ -168,15 +206,52 @@ fun RepoDetailScreen(
     }
   }
 
-  fun loadContents(path: String) {
+  fun toggleGitHubStar() {
+    val currentRepo = repo ?: return
+    if (!hasToken) {
+      Toast.makeText(context, "Conecta tu PAT en Ajustes para dar estrellas en GitHub", Toast.LENGTH_SHORT).show()
+      return
+    }
+    if (isTogglingStar) return
+    isTogglingStar = true
+    scope.launch {
+      try {
+        val response = if (isStarred) {
+          apiService.unstarRepo(owner, repoName)
+        } else {
+          apiService.starRepo(owner, repoName)
+        }
+        if (response.isSuccessful) {
+          val next = !isStarred
+          isStarred = next
+          repo = currentRepo.copy(
+            stargazersCount = (currentRepo.stargazersCount + if (next) 1 else -1).coerceAtLeast(0)
+          )
+          Toast.makeText(
+            context,
+            if (next) "Estrella añadida en GitHub" else "Estrella quitada en GitHub",
+            Toast.LENGTH_SHORT
+          ).show()
+        } else {
+          Toast.makeText(context, "No se pudo actualizar estrella (${response.code()})", Toast.LENGTH_SHORT).show()
+        }
+      } catch (e: Exception) {
+        Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+      } finally {
+        isTogglingStar = false
+      }
+    }
+  }
+
+  fun loadContents(path: String, branch: String = selectedBranch) {
     isCodeLoading = true
     codeError = null
     scope.launch {
       try {
         val raw = if (path.isBlank()) {
-          apiService.getRootContents(owner, repoName)
+          apiService.getRootContents(owner, repoName, ref = branch)
         } else {
-          apiService.getContents(owner, repoName, path)
+          apiService.getContents(owner, repoName, path, ref = branch)
         }
         contents = raw.sortedWith(compareBy({ it.type != "dir" }, { it.name.lowercase() }))
         currentPath = path
@@ -194,13 +269,27 @@ fun RepoDetailScreen(
     isFileLoading = true
     scope.launch {
       try {
-        val response = apiService.getFileContent(owner, repoName, item.path)
+        val response = apiService.getFileContent(owner, repoName, item.path, ref = selectedBranch)
         val decoded = GitHubFormatters.decodeBase64Content(response.content)
         viewingFileContent = decoded.ifBlank { "Archivo binario o no legible como texto." }
       } catch (e: Exception) {
         viewingFileContent = GitHubFormatters.errorMessageSpanish(e)
       } finally {
         isFileLoading = false
+      }
+    }
+  }
+
+  fun loadCommits(branch: String = selectedBranch) {
+    isCommitsLoading = true
+    commitsError = null
+    scope.launch {
+      try {
+        commits = apiService.getCommits(owner, repoName, sha = branch)
+      } catch (e: Exception) {
+        commitsError = GitHubFormatters.errorMessageSpanish(e)
+      } finally {
+        isCommitsLoading = false
       }
     }
   }
@@ -220,6 +309,20 @@ fun RepoDetailScreen(
     }
   }
 
+  fun loadReleases() {
+    isReleasesLoading = true
+    releasesError = null
+    scope.launch {
+      try {
+        releases = apiService.getReleases(owner, repoName)
+      } catch (e: Exception) {
+        releasesError = GitHubFormatters.errorMessageSpanish(e)
+      } finally {
+        isReleasesLoading = false
+      }
+    }
+  }
+
   fun loadAiSummary() {
     val r = repo ?: return
     scope.launch {
@@ -229,14 +332,14 @@ fun RepoDetailScreen(
     }
   }
 
-  LaunchedEffect(owner, repoName) {
-    loadRepository()
-  }
+  LaunchedEffect(owner, repoName) { loadRepository() }
 
   LaunchedEffect(selectedTab) {
     when (selectedTab) {
       DetailTab.CODE -> if (contents.isEmpty() && codeError == null) loadContents("")
+      DetailTab.COMMITS -> if (commits.isEmpty() && commitsError == null) loadCommits()
       DetailTab.ISSUES -> if (issues.isEmpty() && issuesError == null) loadIssues(issueState)
+      DetailTab.RELEASES -> if (releases.isEmpty() && releasesError == null) loadReleases()
       DetailTab.AI_SUMMARY -> if (aiState is AiUiState.Idle) loadAiSummary()
       DetailTab.README -> Unit
     }
@@ -259,6 +362,16 @@ fun RepoDetailScreen(
         },
         actions = {
           repo?.let { currentRepo ->
+            IconButton(
+              onClick = { toggleGitHubStar() },
+              modifier = Modifier.testTag("github_star_btn")
+            ) {
+              Icon(
+                imageVector = if (isStarred) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                contentDescription = if (isStarred) "Quitar estrella en GitHub" else "Dar estrella en GitHub",
+                tint = if (isStarred) GithubStarYellow else MaterialTheme.colorScheme.onSurface
+              )
+            }
             IconButton(
               onClick = { onToggleBookmark(currentRepo) },
               modifier = Modifier.testTag("detail_bookmark_btn")
@@ -285,8 +398,7 @@ fun RepoDetailScreen(
             }
             IconButton(
               onClick = {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(currentRepo.htmlUrl))
-                context.startActivity(intent)
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentRepo.htmlUrl)))
               }
             ) {
               Icon(Icons.Default.OpenInBrowser, contentDescription = stringResource(R.string.open_in_browser))
@@ -294,6 +406,16 @@ fun RepoDetailScreen(
           }
         }
       )
+    },
+    floatingActionButton = {
+      if (repo != null && selectedTab == DetailTab.ISSUES && hasToken) {
+        ExtendedFloatingActionButton(
+          onClick = { showCreateIssueDialog = true },
+          icon = { Icon(Icons.Default.Add, contentDescription = null) },
+          text = { Text(stringResource(R.string.new_issue)) },
+          modifier = Modifier.testTag("create_issue_fab")
+        )
+      }
     }
   ) { innerPadding ->
     Box(
@@ -311,59 +433,89 @@ fun RepoDetailScreen(
         repo != null -> {
           val currentRepo = repo!!
           Column(modifier = Modifier.fillMaxSize()) {
-            // Hero Header Card
+            // Compact Hero Header
             Card(
               modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp),
               colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
               border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
               Column(modifier = Modifier.padding(14.dp)) {
                 Row(
+                  modifier = Modifier.fillMaxWidth(),
                   verticalAlignment = Alignment.CenterVertically,
-                  modifier = Modifier
-                    .clip(MaterialTheme.shapes.small)
-                    .clickable { onOwnerClick(currentRepo.owner.login) }
-                    .padding(vertical = 2.dp, horizontal = 2.dp)
+                  horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                  if (!currentRepo.owner.avatarUrl.isNullOrEmpty()) {
-                    AsyncImage(
-                      model = currentRepo.owner.avatarUrl,
-                      contentDescription = currentRepo.owner.login,
-                      modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                      .weight(1f)
+                      .clip(MaterialTheme.shapes.small)
+                      .clickable { onOwnerClick(currentRepo.owner.login) }
+                      .padding(vertical = 2.dp)
+                  ) {
+                    if (!currentRepo.owner.avatarUrl.isNullOrEmpty()) {
+                      AsyncImage(
+                        model = currentRepo.owner.avatarUrl,
+                        contentDescription = currentRepo.owner.login,
+                        modifier = Modifier
+                          .size(26.dp)
+                          .clip(CircleShape)
+                      )
+                      Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(
+                      text = "${currentRepo.owner.login} / ${currentRepo.name}",
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.primary,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
                   }
-                  Text(
-                    text = currentRepo.owner.login,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary
-                  )
-                  Text(
-                    text = " / ${currentRepo.name}",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                  )
+
+                  Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                      .clip(CircleShape)
+                      .clickable(enabled = branches.isNotEmpty()) { showBranchPicker = true }
+                      .testTag("branch_picker_chip")
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                      verticalAlignment = Alignment.CenterVertically
+                    ) {
+                      Icon(
+                        Icons.Default.AccountTree,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp)
+                      )
+                      Spacer(modifier = Modifier.width(4.dp))
+                      Text(
+                        text = selectedBranch,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                      )
+                    }
+                  }
                 }
 
                 if (!currentRepo.description.isNullOrEmpty()) {
                   Spacer(modifier = Modifier.height(6.dp))
                   Text(
                     text = currentRepo.description,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                   )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 Row(
                   modifier = Modifier
@@ -380,41 +532,18 @@ fun RepoDetailScreen(
                   currentRepo.watchersCount?.let {
                     StatPill(Icons.Outlined.Visibility, GitHubFormatters.formatCount(it), MaterialTheme.colorScheme.onSurfaceVariant)
                   }
-                  currentRepo.defaultBranch?.let {
-                    StatPill(Icons.Default.AccountTree, it, MaterialTheme.colorScheme.primary)
-                  }
                   currentRepo.license?.spdxId?.takeIf { it != "NOASSERTION" }?.let {
                     StatPill(Icons.Outlined.Gavel, it, MaterialTheme.colorScheme.onSurfaceVariant)
-                  }
-                }
-
-                val topics = currentRepo.topics.orEmpty().take(5)
-                if (topics.isNotEmpty()) {
-                  Spacer(modifier = Modifier.height(8.dp))
-                  FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                  ) {
-                    topics.forEach { topic ->
-                      Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer
-                      ) {
-                        Text(
-                          text = topic,
-                          style = MaterialTheme.typography.labelSmall,
-                          color = MaterialTheme.colorScheme.onPrimaryContainer,
-                          modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                      }
-                    }
                   }
                 }
               }
             }
 
-            // Tabs
-            PrimaryTabRow(selectedTabIndex = selectedTab.ordinal) {
+            // Scrollable 6 Tabs
+            PrimaryScrollableTabRow(
+              selectedTabIndex = selectedTab.ordinal,
+              edgePadding = 12.dp
+            ) {
               DetailTab.entries.forEach { tab ->
                 Tab(
                   selected = selectedTab == tab,
@@ -449,7 +578,6 @@ fun RepoDetailScreen(
 
               DetailTab.CODE -> {
                 Column(modifier = Modifier.fillMaxSize()) {
-                  // Breadcrumb row
                   Row(
                     modifier = Modifier
                       .fillMaxWidth()
@@ -458,7 +586,7 @@ fun RepoDetailScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                   ) {
                     Text(
-                      text = "/${currentPath}",
+                      text = "/$currentPath",
                       style = MaterialTheme.typography.labelSmall,
                       color = MaterialTheme.colorScheme.primary,
                       maxLines = 1,
@@ -471,22 +599,16 @@ fun RepoDetailScreen(
                           val parent = currentPath.substringBeforeLast("/", "")
                           loadContents(parent)
                         }
-                      ) {
-                        Text("Subir")
-                      }
+                      ) { Text("Subir") }
                     }
                   }
                   HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                   when {
-                    isCodeLoading -> Box(
-                      modifier = Modifier.fillMaxSize(),
-                      contentAlignment = Alignment.Center
-                    ) { CircularProgressIndicator() }
-                    codeError != null -> ErrorStateView(
-                      message = codeError.orEmpty(),
-                      onRetry = { loadContents(currentPath) }
-                    )
+                    isCodeLoading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                      CircularProgressIndicator()
+                    }
+                    codeError != null -> ErrorStateView(message = codeError.orEmpty(), onRetry = { loadContents(currentPath) })
                     contents.isEmpty() -> EmptyStateView(
                       icon = Icons.Outlined.Code,
                       title = "Carpeta vacía",
@@ -498,9 +620,7 @@ fun RepoDetailScreen(
                         Row(
                           modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
-                              if (isDir) loadContents(item.path) else openFile(item)
-                            }
+                            .clickable { if (isDir) loadContents(item.path) else openFile(item) }
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                           verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -534,6 +654,14 @@ fun RepoDetailScreen(
                 }
               }
 
+              DetailTab.COMMITS -> CommitsTabContent(
+                branch = selectedBranch,
+                commits = commits,
+                isLoading = isCommitsLoading,
+                error = commitsError,
+                onRetry = { loadCommits() }
+              )
+
               DetailTab.ISSUES -> {
                 Column(modifier = Modifier.fillMaxSize()) {
                   Row(
@@ -555,14 +683,10 @@ fun RepoDetailScreen(
                   }
 
                   when {
-                    isIssuesLoading -> Box(
-                      modifier = Modifier.fillMaxSize(),
-                      contentAlignment = Alignment.Center
-                    ) { CircularProgressIndicator() }
-                    issuesError != null -> ErrorStateView(
-                      message = issuesError.orEmpty(),
-                      onRetry = { loadIssues(issueState) }
-                    )
+                    isIssuesLoading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                      CircularProgressIndicator()
+                    }
+                    issuesError != null -> ErrorStateView(message = issuesError.orEmpty(), onRetry = { loadIssues(issueState) })
                     issues.isEmpty() -> EmptyStateView(
                       icon = Icons.Outlined.Description,
                       title = "Sin issues",
@@ -573,18 +697,20 @@ fun RepoDetailScreen(
                       verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                       items(issues, key = { it.id }) { issue ->
-                        IssueRowCard(
-                          issue = issue,
-                          onClick = {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(issue.htmlUrl)))
-                          }
-                        )
+                        IssueRowCard(issue = issue, onClick = { selectedIssue = issue })
                       }
-                      item { Spacer(modifier = Modifier.height(16.dp)) }
+                      item { Spacer(modifier = Modifier.height(72.dp)) }
                     }
                   }
                 }
               }
+
+              DetailTab.RELEASES -> ReleasesTabContent(
+                releases = releases,
+                isLoading = isReleasesLoading,
+                error = releasesError,
+                onRetry = { loadReleases() }
+              )
 
               DetailTab.AI_SUMMARY -> {
                 Column(
@@ -616,30 +742,21 @@ fun RepoDetailScreen(
                         }
                       }
                     }
-                    is AiUiState.Streaming -> {
-                      Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                      ) {
-                        MarkdownView(content = state.text, modifier = Modifier.padding(16.dp))
-                      }
+                    is AiUiState.Streaming -> Card(
+                      modifier = Modifier.fillMaxWidth(),
+                      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                      MarkdownView(content = state.text, modifier = Modifier.padding(16.dp))
                     }
-                    is AiUiState.Success -> {
-                      Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                      ) {
-                        MarkdownView(content = state.text, modifier = Modifier.padding(16.dp))
-                      }
+                    is AiUiState.Success -> Card(
+                      modifier = Modifier.fillMaxWidth(),
+                      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                      MarkdownView(content = state.text, modifier = Modifier.padding(16.dp))
                     }
-                    is AiUiState.Error -> {
-                      ErrorStateView(
-                        message = state.message,
-                        onRetry = { loadAiSummary() }
-                      )
-                    }
+                    is AiUiState.Error -> ErrorStateView(message = state.message, onRetry = { loadAiSummary() })
                   }
                 }
               }
@@ -650,92 +767,62 @@ fun RepoDetailScreen(
     }
   }
 
-  // Modal Code Viewer Sheet
-  if (viewingFileName != null) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-      onDismissRequest = { viewingFileName = null },
-      sheetState = sheetState
-    ) {
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 16.dp)
-          .padding(bottom = 24.dp)
-      ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically
-        ) {
-          Text(
-            text = viewingFileName.orEmpty(),
-            style = MaterialTheme.typography.titleSmall,
-            fontFamily = JetBrainsMonoFontFamily,
-            color = MaterialTheme.colorScheme.primary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-          )
-          IconButton(
-            onClick = {
-              val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-              clip.setPrimaryClip(
-                ClipData.newPlainText(viewingFileName, viewingFileContent.orEmpty())
-              )
-              Toast.makeText(context, context.getString(R.string.copied_toast), Toast.LENGTH_SHORT).show()
-            }
-          ) {
-            Icon(Icons.Default.ContentCopy, contentDescription = stringResource(R.string.copy_code))
-          }
+  // Sheets & Dialogs
+  viewingFileName?.let { file ->
+    CodeViewerSheet(
+      fileName = file,
+      content = viewingFileContent,
+      isLoading = isFileLoading,
+      aiRepository = aiRepository,
+      onDismiss = { viewingFileName = null }
+    )
+  }
+
+  if (showBranchPicker && branches.isNotEmpty()) {
+    BranchPickerSheet(
+      branches = branches,
+      selectedBranch = selectedBranch,
+      onSelect = { branch ->
+        if (branch != selectedBranch) {
+          selectedBranch = branch
+          currentPath = ""
+          loadContents("", branch = branch)
+          loadCommits(branch = branch)
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Spacer(modifier = Modifier.height(10.dp))
-        if (isFileLoading) {
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .height(180.dp),
-            contentAlignment = Alignment.Center
-          ) { CircularProgressIndicator() }
-        } else {
-          val lines = viewingFileContent.orEmpty().lines().take(350)
-          Surface(
-            modifier = Modifier
-              .fillMaxWidth()
-              .height(420.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            shape = MaterialTheme.shapes.small,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-          ) {
-            Column(
-              modifier = Modifier
-                .verticalScroll(rememberScrollState())
-                .horizontalScroll(rememberScrollState())
-                .padding(12.dp)
-            ) {
-              lines.forEachIndexed { idx, line ->
-                Row {
-                  Text(
-                    text = "${idx + 1}".padStart(4, ' '),
-                    fontFamily = JetBrainsMonoFontFamily,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                  )
-                  Spacer(modifier = Modifier.width(10.dp))
-                  Text(
-                    text = line,
-                    fontFamily = JetBrainsMonoFontFamily,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                  )
-                }
-              }
-            }
-          }
+      },
+      onDismiss = { showBranchPicker = false }
+    )
+  }
+
+  selectedIssue?.let { issue ->
+    IssueDetailSheet(
+      owner = owner,
+      repoName = repoName,
+      issue = issue,
+      apiService = apiService,
+      hasToken = hasToken,
+      onCommentPosted = {
+        issues = issues.map {
+          if (it.id == issue.id) it.copy(comments = it.comments + 1) else it
         }
-      }
-    }
+      },
+      onDismiss = { selectedIssue = null }
+    )
+  }
+
+  if (showCreateIssueDialog) {
+    CreateIssueDialog(
+      owner = owner,
+      repoName = repoName,
+      apiService = apiService,
+      onCreated = { created ->
+        if (issueState == "open") {
+          issues = listOf(created) + issues
+        }
+        Toast.makeText(context, "Issue #${created.number} creado", Toast.LENGTH_SHORT).show()
+      },
+      onDismiss = { showCreateIssueDialog = false }
+    )
   }
 }
 

@@ -30,8 +30,11 @@ class SettingsRepository(context: Context) {
   )
   val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
 
-  private val _recentSearches = MutableStateFlow(loadRecentSearches())
+  private val _recentSearches = MutableStateFlow(loadList(KEY_RECENT_SEARCHES))
   val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
+
+  private val _recentRepos = MutableStateFlow(loadList(KEY_RECENT_REPOS))
+  val recentRepos: StateFlow<List<String>> = _recentRepos.asStateFlow()
 
   fun currentToken(): String = _token.value.trim()
 
@@ -61,13 +64,23 @@ class SettingsRepository(context: Context) {
     _recentSearches.value = updated
   }
 
-  fun clearRecentSearches() {
-    prefs.edit().remove(KEY_RECENT_SEARCHES).apply()
-    _recentSearches.value = emptyList()
+  fun addRecentRepo(fullName: String) {
+    val clean = fullName.trim()
+    if (!clean.contains("/")) return
+    val updated = (listOf(clean) + _recentRepos.value.filterNot {
+      it.equals(clean, ignoreCase = true)
+    }).take(8)
+    prefs.edit().putString(KEY_RECENT_REPOS, updated.joinToString(SEPARATOR)).apply()
+    _recentRepos.value = updated
   }
 
-  private fun loadRecentSearches(): List<String> {
-    val raw = prefs.getString(KEY_RECENT_SEARCHES, "").orEmpty()
+  fun clearRecentRepos() {
+    prefs.edit().remove(KEY_RECENT_REPOS).apply()
+    _recentRepos.value = emptyList()
+  }
+
+  private fun loadList(key: String): List<String> {
+    val raw = prefs.getString(key, "").orEmpty()
     if (raw.isBlank()) return emptyList()
     return raw.split(SEPARATOR).filter { it.isNotBlank() }
   }
@@ -77,6 +90,7 @@ class SettingsRepository(context: Context) {
     private const val KEY_GITHUB_PAT = "github_pat"
     private const val KEY_THEME_MODE = "theme_mode"
     private const val KEY_RECENT_SEARCHES = "recent_searches"
+    private const val KEY_RECENT_REPOS = "recent_repos"
     private const val SEPARATOR = "\u001F"
   }
 }
