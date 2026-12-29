@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Forum
@@ -29,15 +31,23 @@ import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.ViewKanban
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,14 +67,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import android.widget.Toast
 import com.example.data.model.GitHubDiscussion
 import com.example.data.model.GitHubOrg
 import com.example.data.model.GitHubProjectV2
+import com.example.data.model.GraphQLDiscussionCategoryNode
+import com.example.data.model.GraphQLDiscussionComment
+import com.example.data.model.GraphQLDiscussionDetail
 import com.example.data.model.GraphQLRequest
 import com.example.data.remote.GitHubApiService
 import com.example.data.util.GitHubFormatters
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
+import com.example.ui.components.MarkdownView
 import com.example.ui.theme.GithubGreenLight
 import com.example.ui.theme.GithubPurple
 import com.example.ui.theme.GithubRed
@@ -90,6 +105,8 @@ fun MyWorkDiscussionsSheet(
   var discussions by remember { mutableStateOf<List<GitHubDiscussion>>(emptyList()) }
   var isLoading by remember { mutableStateOf(true) }
   var errorMsg by remember { mutableStateOf<String?>(null) }
+  var selectedDiscussion by remember { mutableStateOf<GitHubDiscussion?>(null) }
+  var showCreateDialog by remember { mutableStateOf(false) }
 
   fun load() {
     isLoading = true
@@ -166,7 +183,12 @@ fun MyWorkDiscussionsSheet(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
       ) {
         Icon(Icons.Default.Forum, contentDescription = null, tint = GithubPurple)
-        Text("Debates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text("Debates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        OutlinedButton(onClick = { showCreateDialog = true }) {
+          Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(modifier = Modifier.width(4.dp))
+          Text("Nuevo", style = MaterialTheme.typography.labelSmall)
+        }
       }
 
       Row(
@@ -213,9 +235,7 @@ fun MyWorkDiscussionsSheet(
                 modifier = Modifier
                   .fillMaxWidth()
                   .clip(MaterialTheme.shapes.medium)
-                  .clickable(enabled = !d.url.isNullOrBlank()) {
-                    d.url?.let { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }
-                  },
+                  .clickable { selectedDiscussion = d },
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
               ) {
@@ -308,6 +328,379 @@ fun MyWorkDiscussionsSheet(
       }
     }
   }
+
+  selectedDiscussion?.let { d ->
+    DiscussionThreadDialog(
+      discussion = d,
+      apiService = apiService,
+      onDismiss = { selectedDiscussion = null }
+    )
+  }
+
+  if (showCreateDialog) {
+    CreateDiscussionDialog(
+      apiService = apiService,
+      onCreated = {
+        Toast.makeText(context, "Debate creado en GitHub", Toast.LENGTH_SHORT).show()
+        load()
+      },
+      onDismiss = { showCreateDialog = false }
+    )
+  }
+}
+
+@Composable
+private fun DiscussionThreadDialog(
+  discussion: GitHubDiscussion,
+  apiService: GitHubApiService,
+  onDismiss: () -> Unit
+) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val repoFull = discussion.repository?.nameWithOwner.orEmpty()
+  val parts = repoFull.split("/", limit = 2)
+  var detail by remember(discussion.id) { mutableStateOf<GraphQLDiscussionDetail?>(null) }
+  var comments by remember(discussion.id) { mutableStateOf<List<GraphQLDiscussionComment>>(emptyList()) }
+  var isLoading by remember(discussion.id) { mutableStateOf(true) }
+  var errorMsg by remember(discussion.id) { mutableStateOf<String?>(null) }
+  var replyText by remember { mutableStateOf("") }
+  var isSending by remember { mutableStateOf(false) }
+
+  LaunchedEffect(discussion.id, discussion.number) {
+    if (parts.size != 2) {
+      isLoading = false
+      errorMsg = "Repositorio desconocido para este debate."
+      return@LaunchedEffect
+    }
+    isLoading = true
+    errorMsg = null
+    try {
+      val query = """
+        query(${'$'}owner: String!, ${'$'}name: String!, ${'$'}number: Int!) {
+          repository(owner: ${'$'}owner, name: ${'$'}name) {
+            discussion(number: ${'$'}number) {
+              id number title body url createdAt
+              author { login avatarUrl }
+              comments(first: 30) {
+                nodes { id body createdAt author { login avatarUrl } }
+              }
+            }
+          }
+        }
+      """.trimIndent()
+      // Number is an Int literal from GitHub API response; pass owner/name as variables.
+      val safeQuery = query
+        .replace(", \$number: Int!", "")
+        .replace("number: \$number", "number: ${discussion.number}")
+      val resp = apiService.executeGraphQL(
+        GraphQLRequest(
+          query = safeQuery,
+          variables = mapOf("owner" to parts[0], "name" to parts[1])
+        )
+      )
+      val loaded = resp.data?.repository?.discussion
+      if (loaded != null) {
+        detail = loaded
+        comments = loaded.comments?.nodes.orEmpty().filterNotNull()
+      } else {
+        errorMsg = resp.errors?.firstOrNull()?.message ?: "No se pudo cargar el hilo."
+      }
+    } catch (e: Exception) {
+      errorMsg = GitHubFormatters.errorMessageSpanish(e)
+    } finally {
+      isLoading = false
+    }
+  }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = {
+      Text(
+        text = detail?.title ?: discussion.title,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        style = MaterialTheme.typography.titleMedium
+      )
+    },
+    text = {
+      Column(
+        modifier = Modifier
+          .heightIn(max = 420.dp)
+          .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        if (!discussion.url.isNullOrBlank()) {
+          TextButton(
+            onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(discussion.url))) }
+          ) {
+            Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("Abrir en GitHub", style = MaterialTheme.typography.labelSmall)
+          }
+        }
+        when {
+          isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
+          errorMsg != null -> Text(errorMsg.orEmpty(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+          else -> {
+            detail?.body?.takeIf { it.isNotBlank() }?.let { body ->
+              MarkdownView(content = body.take(2500))
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text("Respuestas (${comments.size})", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+            if (comments.isEmpty()) {
+              Text("Sin respuestas todavía.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+              comments.forEach { c ->
+                Surface(
+                  shape = MaterialTheme.shapes.small,
+                  color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                  modifier = Modifier.fillMaxWidth()
+                ) {
+                  Column(modifier = Modifier.padding(8.dp)) {
+                    Text(
+                      text = "@${c.author?.login ?: "usuario"} · ${GitHubFormatters.formatRelativeTime(c.createdAt)}",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    MarkdownView(content = c.body)
+                  }
+                }
+              }
+            }
+            detail?.id?.let { dId ->
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                OutlinedTextField(
+                  value = replyText,
+                  onValueChange = { replyText = it },
+                  placeholder = { Text("Responder…") },
+                  maxLines = 3,
+                  modifier = Modifier.weight(1f)
+                )
+                FilledIconButton(
+                  enabled = !isSending && replyText.isNotBlank(),
+                  onClick = {
+                    val body = replyText.trim()
+                    if (body.isEmpty() || isSending) return@FilledIconButton
+                    isSending = true
+                    scope.launch {
+                      try {
+                        val mutation = """
+                          mutation(${'$'}discussionId: ID!, ${'$'}body: String!) {
+                            addDiscussionComment(input: {discussionId: ${'$'}discussionId, body: ${'$'}body}) {
+                              comment { id body createdAt author { login avatarUrl } }
+                            }
+                          }
+                        """.trimIndent()
+                        val resp = apiService.executeGraphQL(
+                          GraphQLRequest(
+                            query = mutation,
+                            variables = mapOf("discussionId" to dId, "body" to body)
+                          )
+                        )
+                        val created = resp.data?.addDiscussionComment?.comment
+                        if (created != null) {
+                          comments = comments + created
+                          replyText = ""
+                          Toast.makeText(context, "Respuesta publicada", Toast.LENGTH_SHORT).show()
+                        } else {
+                          errorMsg = resp.errors?.firstOrNull()?.message ?: "No se pudo publicar la respuesta."
+                        }
+                      } catch (e: Exception) {
+                        errorMsg = GitHubFormatters.errorMessageSpanish(e)
+                      } finally {
+                        isSending = false
+                      }
+                    }
+                  },
+                  modifier = Modifier.size(48.dp)
+                ) {
+                  Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Enviar respuesta")
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = onDismiss) { Text("Cerrar") }
+    }
+  )
+}
+
+@Composable
+private fun CreateDiscussionDialog(
+  apiService: GitHubApiService,
+  onCreated: () -> Unit,
+  onDismiss: () -> Unit
+) {
+  val scope = rememberCoroutineScope()
+  var repoPath by remember { mutableStateOf("") }
+  var repoId by remember { mutableStateOf<String?>(null) }
+  var categories by remember { mutableStateOf<List<GraphQLDiscussionCategoryNode>>(emptyList()) }
+  var selectedCategory by remember { mutableStateOf<GraphQLDiscussionCategoryNode?>(null) }
+  var title by remember { mutableStateOf("") }
+  var body by remember { mutableStateOf("") }
+  var isLoadingCats by remember { mutableStateOf(false) }
+  var isSubmitting by remember { mutableStateOf(false) }
+  var errorMsg by remember { mutableStateOf<String?>(null) }
+
+  AlertDialog(
+    onDismissRequest = { if (!isSubmitting) onDismiss() },
+    title = { Text("Nuevo debate") },
+    text = {
+      Column(
+        modifier = Modifier
+          .heightIn(max = 420.dp)
+          .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+          OutlinedTextField(
+            value = repoPath,
+            onValueChange = { repoPath = it },
+            label = { Text("Repo (owner/nombre)") },
+            singleLine = true,
+            modifier = Modifier.weight(1f)
+          )
+          TextButton(
+            enabled = repoPath.contains("/") && !isLoadingCats,
+            onClick = {
+              val parts = repoPath.trim().split("/", limit = 2)
+              if (parts.size != 2) return@TextButton
+              isLoadingCats = true
+              errorMsg = null
+              scope.launch {
+                try {
+                  val query = """
+                    query(${'$'}owner: String!, ${'$'}name: String!) {
+                      repository(owner: ${'$'}owner, name: ${'$'}name) {
+                        id
+                        discussionCategories(first: 20) {
+                          nodes { id name }
+                        }
+                      }
+                    }
+                  """.trimIndent()
+                  val resp = apiService.executeGraphQL(
+                    GraphQLRequest(
+                      query = query,
+                      variables = mapOf("owner" to parts[0], "name" to parts[1])
+                    )
+                  )
+                  val r = resp.data?.repository
+                  repoId = r?.id
+                  categories = r?.discussionCategories?.nodes.orEmpty().filterNotNull()
+                  selectedCategory = categories.firstOrNull()
+                  if (categories.isEmpty()) {
+                    errorMsg = "Este repo no tiene Debates habilitados."
+                  }
+                } catch (e: Exception) {
+                  errorMsg = GitHubFormatters.errorMessageSpanish(e)
+                } finally {
+                  isLoadingCats = false
+                }
+              }
+            }
+          ) {
+            Text(if (isLoadingCats) "…" else "Cargar")
+          }
+        }
+        if (categories.isNotEmpty()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+          ) {
+            categories.forEach { cat ->
+              FilterChip(
+                selected = selectedCategory?.id == cat.id,
+                onClick = { selectedCategory = cat },
+                label = { Text(cat.name, style = MaterialTheme.typography.labelSmall) }
+              )
+            }
+          }
+        }
+        OutlinedTextField(
+          value = title,
+          onValueChange = { title = it },
+          label = { Text("Título") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+          value = body,
+          onValueChange = { body = it },
+          label = { Text("Mensaje (Markdown)") },
+          minLines = 3,
+          maxLines = 6,
+          modifier = Modifier.fillMaxWidth()
+        )
+        errorMsg?.let {
+          Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        enabled = !isSubmitting && repoId != null && selectedCategory != null && title.isNotBlank() && body.isNotBlank(),
+        onClick = {
+          val rId = repoId ?: return@Button
+          val cId = selectedCategory?.id ?: return@Button
+          isSubmitting = true
+          errorMsg = null
+          scope.launch {
+            try {
+              val mutation = """
+                mutation(${'$'}repoId: ID!, ${'$'}catId: ID!, ${'$'}title: String!, ${'$'}body: String!) {
+                  createDiscussion(input: {repositoryId: ${'$'}repoId, categoryId: ${'$'}catId, title: ${'$'}title, body: ${'$'}body}) {
+                    discussion { id number title url }
+                  }
+                }
+              """.trimIndent()
+              val resp = apiService.executeGraphQL(
+                GraphQLRequest(
+                  query = mutation,
+                  variables = mapOf(
+                    "repoId" to rId,
+                    "catId" to cId,
+                    "title" to title.trim(),
+                    "body" to body.trim()
+                  )
+                )
+              )
+              if (resp.data?.createDiscussion?.discussion != null) {
+                onCreated()
+                onDismiss()
+              } else {
+                errorMsg = resp.errors?.firstOrNull()?.message ?: "No se pudo crear el debate."
+              }
+            } catch (e: Exception) {
+              errorMsg = GitHubFormatters.errorMessageSpanish(e)
+            } finally {
+              isSubmitting = false
+            }
+          }
+        }
+      ) {
+        Text(if (isSubmitting) "Creando…" else "Publicar")
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancelar") }
+    }
+  )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

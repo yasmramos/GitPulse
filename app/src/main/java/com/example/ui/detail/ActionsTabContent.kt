@@ -34,6 +34,9 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.StopCircle
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.foundation.background
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -81,7 +84,9 @@ import com.example.ui.theme.GithubAmber
 import com.example.ui.theme.GithubGreenLight
 import com.example.ui.theme.GithubRed
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class ActionsFilter(val label: String) {
   ALL("Todos"),
@@ -284,9 +289,12 @@ private fun WorkflowRunDetailSheet(
   var isLoading by remember(run.id) { mutableStateOf(true) }
   var errorMsg by remember(run.id) { mutableStateOf<String?>(null) }
   var isRerunning by remember(run.id) { mutableStateOf(false) }
+  var isCancelling by remember(run.id) { mutableStateOf(false) }
   var aiState by remember(run.id) { mutableStateOf<AiUiState>(AiUiState.Idle) }
+  var logJob by remember(run.id) { mutableStateOf<GitHubWorkflowJob?>(null) }
 
   val isFailed = run.conclusion == "failure" || run.conclusion == "timed_out"
+  val isRunning = run.status != "completed"
 
   LaunchedEffect(run.id) {
     isLoading = true
@@ -338,6 +346,26 @@ private fun WorkflowRunDetailSheet(
         Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
       } finally {
         isRerunning = false
+      }
+    }
+  }
+
+  fun cancelRun() {
+    if (isCancelling) return
+    isCancelling = true
+    scope.launch {
+      try {
+        val resp = apiService.cancelWorkflowRun(owner, repoName, run.id)
+        if (resp.isSuccessful) {
+          Toast.makeText(context, "Cancelación solicitada en GitHub", Toast.LENGTH_SHORT).show()
+          onRerunTriggered()
+        } else {
+          Toast.makeText(context, "No se pudo cancelar (${resp.code()})", Toast.LENGTH_SHORT).show()
+        }
+      } catch (e: Exception) {
+        Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+      } finally {
+        isCancelling = false
       }
     }
   }
@@ -407,6 +435,19 @@ private fun WorkflowRunDetailSheet(
             Text(stringResource(R.string.rerun_failed), maxLines = 1)
           }
         }
+        if (hasToken && isRunning) {
+          OutlinedButton(
+            onClick = { cancelRun() },
+            enabled = !isCancelling,
+            modifier = Modifier
+              .weight(1f)
+              .testTag("actions_cancel_run_btn")
+          ) {
+            Icon(Icons.Default.StopCircle, contentDescription = null, modifier = Modifier.size(16.dp), tint = GithubRed)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(stringResource(R.string.cancel_run), color = GithubRed, maxLines = 1)
+          }
+        }
       }
 
       Spacer(modifier = Modifier.height(10.dp))
@@ -460,6 +501,19 @@ private fun WorkflowRunDetailSheet(
                   Icon(jIcon, contentDescription = jLabel, tint = jTint, modifier = Modifier.size(18.dp))
                   Spacer(modifier = Modifier.width(8.dp))
                   Text(job.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                  if (hasToken) {
+                    IconButton(
+                      onClick = { logJob = job },
+                      modifier = Modifier.testTag("view_job_log_btn_${job.id}")
+                    ) {
+                      Icon(
+                        Icons.Default.Terminal,
+                        contentDescription = stringResource(R.string.view_job_log),
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                      )
+                    }
+                  }
                   if (!job.htmlUrl.isNullOrBlank()) {
                     IconButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(job.htmlUrl))) }) {
                       Icon(Icons.Default.OpenInBrowser, contentDescription = "Ver job", modifier = Modifier.size(18.dp))
@@ -483,6 +537,142 @@ private fun WorkflowRunDetailSheet(
               }
             }
           }
+        }
+      }
+    }
+  }
+
+  logJob?.let { targetJob ->
+    JobLogSheet(
+      owner = owner,
+      repoName = repoName,
+      job = targetJob,
+      apiService = apiService,
+      aiRepository = aiRepository,
+      onDismiss = { logJob = null }
+    )
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun JobLogSheet(
+  owner: String,
+  repoName: String,
+  job: GitHubWorkflowJob,
+  apiService: GitHubApiService,
+  aiRepository: AiRepository,
+  onDismiss: () -> Unit
+) {
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val scope = rememberCoroutineScope()
+  var logText by remember(job.id) { mutableStateOf<String?>(null) }
+  var isLoading by remember(job.id) { mutableStateOf(true) }
+  var errorMsg by remember(job.id) { mutableStateOf<String?>(null) }
+  var aiState by remember(job.id) { mutableStateOf<AiUiState>(AiUiState.Idle) }
+
+  LaunchedEffect(job.id) {
+    isLoading = true
+    errorMsg = null
+    try {
+      val resp = apiService.getWorkflowJobLogs(owner, repoName, job.id)
+      if (resp.isSuccessful) {
+        val tail = withContext(Dispatchers.IO) {
+          val raw = resp.body()?.string().orEmpty()
+          val lines = raw.lines()
+          if (lines.size > 220) lines.takeLast(220).joinToString("\n") else raw
+        }
+        logText = tail.ifBlank { "El log está vacío." }
+      } else {
+        errorMsg = "No se pudo descargar el log (${resp.code()})."
+      }
+    } catch (e: Exception) {
+      errorMsg = GitHubFormatters.errorMessageSpanish(e)
+    } finally {
+      isLoading = false
+    }
+  }
+
+  ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp)
+        .padding(bottom = 24.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+      Text(
+        text = "Log: ${job.name}",
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+      )
+      if (!logText.isNullOrBlank()) {
+        FilledTonalButton(
+          onClick = {
+            scope.launch {
+              aiRepository.diagnoseActionLogStream(
+                repoName = "$owner/$repoName",
+                jobName = job.name,
+                logTail = logText.orEmpty()
+              ).collect { aiState = it }
+            }
+          },
+          enabled = aiState !is AiUiState.Loading && aiState !is AiUiState.Streaming,
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("diagnose_job_log_ai_btn")
+        ) {
+          Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(
+            if (aiState is AiUiState.Loading || aiState is AiUiState.Streaming) "Analizando log con Gemini…"
+            else "Diagnosticar log con IA"
+          )
+        }
+      }
+
+      when (val st = aiState) {
+        is AiUiState.Streaming -> Card(
+          modifier = Modifier.fillMaxWidth(),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+        ) {
+          MarkdownView(content = st.text, modifier = Modifier.padding(10.dp).heightIn(max = 180.dp).verticalScroll(rememberScrollState()))
+        }
+        is AiUiState.Success -> Card(
+          modifier = Modifier.fillMaxWidth(),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+        ) {
+          MarkdownView(content = st.text, modifier = Modifier.padding(10.dp).heightIn(max = 180.dp).verticalScroll(rememberScrollState()))
+        }
+        is AiUiState.Error -> Text(st.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        else -> Unit
+      }
+
+      when {
+        isLoading -> Box(modifier = Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
+          CircularProgressIndicator()
+        }
+        errorMsg != null -> Text(errorMsg.orEmpty(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        else -> Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 160.dp, max = 380.dp)
+            .clip(MaterialTheme.shapes.small)
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+            .verticalScroll(rememberScrollState())
+            .horizontalScroll(rememberScrollState())
+            .padding(10.dp)
+        ) {
+          Text(
+            text = logText.orEmpty(),
+            fontFamily = JetBrainsMonoFontFamily,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurface
+          )
         }
       }
     }

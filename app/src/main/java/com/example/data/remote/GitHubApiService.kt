@@ -1,8 +1,11 @@
 package com.example.data.remote
 
+import com.example.data.model.AddCollaboratorRequest
 import com.example.data.model.CreateCommentRequest
 import com.example.data.model.CreateGistRequest
 import com.example.data.model.CreateIssueRequest
+import com.example.data.model.CreateLabelRequest
+import com.example.data.model.CreateMilestoneRequest
 import com.example.data.model.CreatePullRequestBody
 import com.example.data.model.CreatePullReviewCommentRequest
 import com.example.data.model.CreatePullReviewRequest
@@ -52,8 +55,10 @@ import com.example.data.model.SubscriptionResponse
 import com.example.data.model.UpdateFileRequest
 import com.example.data.model.UpdateFileResponse
 import com.example.data.model.UpdateGistRequest
+import com.example.data.model.UpdateIssueContentRequest
 import com.example.data.model.UpdateIssueMetaRequest
 import com.example.data.model.UpdateIssueRequest
+import com.example.data.model.UpdateMilestoneRequest
 import com.example.data.model.UpdateRepoRequest
 import com.example.data.model.UpdateSubscriptionRequest
 import com.example.data.model.UserSearchResponse
@@ -61,6 +66,7 @@ import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Response
 import retrofit2.Retrofit
@@ -73,6 +79,7 @@ import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
+import retrofit2.http.Streaming
 import retrofit2.http.Query
 
 interface GitHubApiService {
@@ -617,6 +624,100 @@ interface GitHubApiService {
     @Path("owner") owner: String,
     @Path("repo") repo: String,
     @Body request: ReplaceTopicsRequest
+  ): Response<Unit>
+
+  // Edit Issue/PR content & Edit/Delete comments
+  @PATCH("repos/{owner}/{repo}/issues/{issue_number}")
+  suspend fun updateIssueContent(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("issue_number") issueNumber: Int,
+    @Body request: UpdateIssueContentRequest
+  ): GitHubIssue
+
+  @PATCH("repos/{owner}/{repo}/issues/comments/{comment_id}")
+  suspend fun updateIssueComment(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("comment_id") commentId: Long,
+    @Body request: CreateCommentRequest
+  ): GitHubIssueComment
+
+  @DELETE("repos/{owner}/{repo}/issues/comments/{comment_id}")
+  suspend fun deleteIssueComment(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("comment_id") commentId: Long
+  ): Response<Unit>
+
+  // Actions: cancel run & fetch real job logs
+  @POST("repos/{owner}/{repo}/actions/runs/{run_id}/cancel")
+  suspend fun cancelWorkflowRun(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("run_id") runId: Long
+  ): Response<Unit>
+
+  @Streaming
+  @GET("repos/{owner}/{repo}/actions/jobs/{job_id}/logs")
+  suspend fun getWorkflowJobLogs(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("job_id") jobId: Long
+  ): Response<ResponseBody>
+
+  // Branch deletion
+  @DELETE("repos/{owner}/{repo}/git/refs/heads/{ref}")
+  suspend fun deleteBranch(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path(value = "ref", encoded = true) ref: String
+  ): Response<Unit>
+
+  // Labels & Milestones management
+  @POST("repos/{owner}/{repo}/labels")
+  suspend fun createLabel(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Body request: CreateLabelRequest
+  ): GitHubLabel
+
+  @DELETE("repos/{owner}/{repo}/labels/{name}")
+  suspend fun deleteLabel(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("name") name: String
+  ): Response<Unit>
+
+  @POST("repos/{owner}/{repo}/milestones")
+  suspend fun createMilestone(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Body request: CreateMilestoneRequest
+  ): GitHubMilestone
+
+  @PATCH("repos/{owner}/{repo}/milestones/{milestone_number}")
+  suspend fun updateMilestone(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("milestone_number") milestoneNumber: Int,
+    @Body request: UpdateMilestoneRequest
+  ): GitHubMilestone
+
+  // Collaborators
+  @GET("repos/{owner}/{repo}/collaborators")
+  suspend fun getRepoCollaborators(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Query("per_page") perPage: Int = 50
+  ): List<GitHubUser>
+
+  @PUT("repos/{owner}/{repo}/collaborators/{username}")
+  suspend fun addRepoCollaborator(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("username") username: String,
+    @Body request: AddCollaboratorRequest = AddCollaboratorRequest()
   ): Response<Unit>
 
   companion object {

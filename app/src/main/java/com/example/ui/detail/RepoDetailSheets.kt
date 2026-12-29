@@ -650,10 +650,20 @@ fun BranchPickerSheet(
   branches: List<GitHubBranch>,
   selectedBranch: String,
   canCreateBranch: Boolean = false,
+  owner: String = "",
+  repoName: String = "",
+  defaultBranch: String = "main",
+  apiService: GitHubApiService? = null,
+  onBranchDeleted: (String) -> Unit = {},
   onCreateBranchClick: () -> Unit = {},
   onSelect: (String) -> Unit,
   onDismiss: () -> Unit
 ) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  var branchToDelete by remember { mutableStateOf<String?>(null) }
+  var isDeleting by remember { mutableStateOf(false) }
+
   ModalBottomSheet(onDismissRequest = onDismiss) {
     Column(
       modifier = Modifier
@@ -690,6 +700,7 @@ fun BranchPickerSheet(
       LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
         items(branches, key = { it.name }) { branch ->
           val isSelected = branch.name == selectedBranch
+          val canDelete = canCreateBranch && apiService != null && !branch.isProtected && branch.name != defaultBranch
           Row(
             modifier = Modifier
               .fillMaxWidth()
@@ -697,7 +708,7 @@ fun BranchPickerSheet(
                 onSelect(branch.name)
                 onDismiss()
               }
-              .padding(horizontal = 20.dp, vertical = 14.dp),
+              .padding(start = 20.dp, end = if (canDelete) 8.dp else 20.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
           ) {
             Icon(
@@ -731,11 +742,62 @@ fun BranchPickerSheet(
                 tint = MaterialTheme.colorScheme.primary
               )
             }
+            if (canDelete) {
+              IconButton(
+                onClick = { branchToDelete = branch.name },
+                modifier = Modifier.testTag("delete_branch_btn_${branch.name}")
+              ) {
+                Icon(
+                  Icons.Default.Delete,
+                  contentDescription = "Eliminar rama ${branch.name}",
+                  modifier = Modifier.size(18.dp),
+                  tint = MaterialTheme.colorScheme.error
+                )
+              }
+            }
           }
           HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
       }
     }
+  }
+
+  branchToDelete?.let { target ->
+    AlertDialog(
+      onDismissRequest = { if (!isDeleting) branchToDelete = null },
+      title = { Text("Eliminar rama") },
+      text = { Text("¿Eliminar permanentemente la rama \"$target\"?") },
+      confirmButton = {
+        Button(
+          enabled = !isDeleting,
+          onClick = {
+            val api = apiService ?: return@Button
+            isDeleting = true
+            scope.launch {
+              try {
+                val resp = api.deleteBranch(owner, repoName, target)
+                if (resp.isSuccessful) {
+                  branchToDelete = null
+                  onBranchDeleted(target)
+                  Toast.makeText(context, "Rama \"$target\" eliminada", Toast.LENGTH_SHORT).show()
+                } else {
+                  Toast.makeText(context, "No se pudo eliminar (${resp.code()})", Toast.LENGTH_SHORT).show()
+                }
+              } catch (e: Exception) {
+                Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+              } finally {
+                isDeleting = false
+              }
+            }
+          }
+        ) {
+          Text(if (isDeleting) "Eliminando…" else "Eliminar")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { branchToDelete = null }, enabled = !isDeleting) { Text("Cancelar") }
+      }
+    )
   }
 }
 
@@ -761,8 +823,13 @@ fun IssueDetailSheet(
   var currentLabels by remember(issue.id) { mutableStateOf(issue.labels) }
   var currentAssignees by remember(issue.id) { mutableStateOf(issue.assignees) }
   var currentMilestone by remember(issue.id) { mutableStateOf(issue.milestone) }
+  var currentTitle by remember(issue.id) { mutableStateOf(issue.title) }
+  var currentBody by remember(issue.id) { mutableStateOf(issue.body) }
   var showLabelsDialog by remember(issue.id) { mutableStateOf(false) }
   var showMetaDialog by remember(issue.id) { mutableStateOf(false) }
+  var showEditIssueDialog by remember(issue.id) { mutableStateOf(false) }
+  var editingComment by remember(issue.id) { mutableStateOf<GitHubIssueComment?>(null) }
+  var deletingComment by remember(issue.id) { mutableStateOf<GitHubIssueComment?>(null) }
   var isTogglingState by remember(issue.id) { mutableStateOf(false) }
   var newComment by remember { mutableStateOf("") }
   var isSending by remember { mutableStateOf(false) }
@@ -853,11 +920,25 @@ fun IssueDetailSheet(
         }
       }
 
-      Text(
-        text = issue.title,
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold
-      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Text(
+          text = currentTitle,
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Bold,
+          modifier = Modifier.weight(1f)
+        )
+        if (hasToken) {
+          IconButton(
+            onClick = { showEditIssueDialog = true },
+            modifier = Modifier.testTag("edit_issue_header_btn")
+          ) {
+            Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.edit_issue_pr), modifier = Modifier.size(18.dp))
+          }
+        }
+      }
       if (hasToken || currentLabels.isNotEmpty()) {
         Spacer(modifier = Modifier.height(6.dp))
         Row(
@@ -923,8 +1004,8 @@ fun IssueDetailSheet(
           .padding(vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
       ) {
-        if (!issue.body.isNullOrBlank()) {
-          MarkdownView(content = issue.body)
+        if (!currentBody.isNullOrBlank()) {
+          MarkdownView(content = currentBody.orEmpty())
         } else {
           Text(
             text = "Sin descripción.",
@@ -981,6 +1062,8 @@ fun IssueDetailSheet(
                     repoName = repoName,
                     commentId = c.id,
                     apiService = apiService,
+                    onEdit = { editingComment = c },
+                    onDelete = { deletingComment = c },
                     onQuote = {
                       val quoted = c.body.lines().firstOrNull()?.take(180).orEmpty()
                       if (quoted.isNotBlank()) {
@@ -1078,6 +1161,69 @@ fun IssueDetailSheet(
         Toast.makeText(context, "Etiquetas actualizadas", Toast.LENGTH_SHORT).show()
       },
       onDismiss = { showLabelsDialog = false }
+    )
+  }
+
+  if (showEditIssueDialog) {
+    EditIssueContentDialog(
+      owner = owner,
+      repoName = repoName,
+      issueNumber = issue.number,
+      initialTitle = currentTitle,
+      initialBody = currentBody.orEmpty(),
+      apiService = apiService,
+      onSaved = { updated ->
+        currentTitle = updated.title
+        currentBody = updated.body
+        onMetaUpdated(updated)
+        Toast.makeText(context, "Issue actualizado", Toast.LENGTH_SHORT).show()
+      },
+      onDismiss = { showEditIssueDialog = false }
+    )
+  }
+
+  editingComment?.let { target ->
+    EditCommentDialog(
+      owner = owner,
+      repoName = repoName,
+      comment = target,
+      apiService = apiService,
+      onSaved = { updated ->
+        comments = comments.map { if (it.id == updated.id) updated else it }
+        Toast.makeText(context, "Comentario actualizado", Toast.LENGTH_SHORT).show()
+      },
+      onDismiss = { editingComment = null }
+    )
+  }
+
+  deletingComment?.let { target ->
+    AlertDialog(
+      onDismissRequest = { deletingComment = null },
+      title = { Text(stringResource(R.string.delete_comment)) },
+      text = { Text("¿Eliminar este comentario de forma permanente?") },
+      confirmButton = {
+        Button(
+          onClick = {
+            deletingComment = null
+            scope.launch {
+              try {
+                val resp = apiService.deleteIssueComment(owner, repoName, target.id)
+                if (resp.isSuccessful) {
+                  comments = comments.filterNot { it.id == target.id }
+                  Toast.makeText(context, "Comentario eliminado", Toast.LENGTH_SHORT).show()
+                } else {
+                  Toast.makeText(context, "No se pudo eliminar (${resp.code()})", Toast.LENGTH_SHORT).show()
+                }
+              } catch (e: Exception) {
+                Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+              }
+            }
+          }
+        ) { Text("Eliminar") }
+      },
+      dismissButton = {
+        TextButton(onClick = { deletingComment = null }) { Text("Cancelar") }
+      }
     )
   }
 
@@ -1220,6 +1366,8 @@ internal fun CommentActionsRow(
   repoName: String,
   commentId: Long,
   apiService: GitHubApiService,
+  onEdit: (() -> Unit)? = null,
+  onDelete: (() -> Unit)? = null,
   onQuote: () -> Unit
 ) {
   val context = LocalContext.current
@@ -1238,7 +1386,7 @@ internal fun CommentActionsRow(
       .fillMaxWidth()
       .padding(top = 6.dp),
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(4.dp)
+    horizontalArrangement = Arrangement.spacedBy(2.dp)
   ) {
     quickReactions.forEach { (key, emoji) ->
       Surface(
@@ -1263,18 +1411,44 @@ internal fun CommentActionsRow(
         Text(
           text = emoji,
           style = MaterialTheme.typography.labelSmall,
-          modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+          modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
         )
       }
     }
     Spacer(modifier = Modifier.weight(1f))
+    if (onEdit != null) {
+      IconButton(
+        onClick = onEdit,
+        modifier = Modifier.testTag("edit_comment_btn_$commentId")
+      ) {
+        Icon(
+          Icons.Default.Edit,
+          contentDescription = stringResource(R.string.edit_comment),
+          modifier = Modifier.size(16.dp),
+          tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+      }
+    }
+    if (onDelete != null) {
+      IconButton(
+        onClick = onDelete,
+        modifier = Modifier.testTag("delete_comment_btn_$commentId")
+      ) {
+        Icon(
+          Icons.Default.Delete,
+          contentDescription = stringResource(R.string.delete_comment),
+          modifier = Modifier.size(16.dp),
+          tint = MaterialTheme.colorScheme.error
+        )
+      }
+    }
     TextButton(
       onClick = onQuote,
-      contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+      contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
       modifier = Modifier.testTag("quote_comment_btn_$commentId")
     ) {
       Icon(Icons.Default.FormatQuote, contentDescription = null, modifier = Modifier.size(15.dp))
-      Spacer(modifier = Modifier.width(4.dp))
+      Spacer(modifier = Modifier.width(2.dp))
       Text("Citar", style = MaterialTheme.typography.labelSmall)
     }
   }

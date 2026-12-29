@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Label
@@ -131,6 +132,8 @@ fun PullRequestDetailSheet(
   var currentLabels by remember(issue.id) { mutableStateOf(issue.labels) }
   var currentAssignees by remember(issue.id) { mutableStateOf(issue.assignees) }
   var currentMilestone by remember(issue.id) { mutableStateOf(issue.milestone) }
+  var currentTitle by remember(issue.id) { mutableStateOf(issue.title) }
+  var currentBody by remember(issue.id) { mutableStateOf(issue.body) }
 
   var isLoading by remember(issue.id) { mutableStateOf(true) }
   var isChecksLoading by remember(issue.id) { mutableStateOf(false) }
@@ -145,6 +148,9 @@ fun PullRequestDetailSheet(
   var showLabelsDialog by remember { mutableStateOf(false) }
   var showMetaDialog by remember { mutableStateOf(false) }
   var showReviewersDialog by remember { mutableStateOf(false) }
+  var showEditPrDialog by remember { mutableStateOf(false) }
+  var editingComment by remember { mutableStateOf<GitHubIssueComment?>(null) }
+  var deletingComment by remember { mutableStateOf<GitHubIssueComment?>(null) }
   var inlineDraftTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
   var inlineDraftText by remember { mutableStateOf("") }
   var isSendingInlineComment by remember { mutableStateOf(false) }
@@ -289,13 +295,27 @@ fun PullRequestDetailSheet(
         }
 
         Spacer(modifier = Modifier.height(6.dp))
-        Text(
-          text = prDetail?.title ?: issue.title,
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.Bold,
-          maxLines = 2,
-          overflow = TextOverflow.Ellipsis
-        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Text(
+            text = currentTitle,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+          )
+          if (hasToken) {
+            IconButton(
+              onClick = { showEditPrDialog = true },
+              modifier = Modifier.testTag("edit_pr_header_btn")
+            ) {
+              Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.edit_issue_pr), modifier = Modifier.size(18.dp))
+            }
+          }
+        }
 
         prDetail?.let { detail ->
           Spacer(modifier = Modifier.height(8.dp))
@@ -513,8 +533,8 @@ fun PullRequestDetailSheet(
               AiUiState.Idle -> Unit
             }
 
-            if (!issue.body.isNullOrBlank()) {
-              MarkdownView(content = issue.body)
+            if (!currentBody.isNullOrBlank()) {
+              MarkdownView(content = currentBody.orEmpty())
             } else {
               Text("Sin descripción.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -554,6 +574,8 @@ fun PullRequestDetailSheet(
                         repoName = repoName,
                         commentId = c.id,
                         apiService = apiService,
+                        onEdit = { editingComment = c },
+                        onDelete = { deletingComment = c },
                         onQuote = {
                           val quoted = c.body.lines().firstOrNull()?.take(180).orEmpty()
                           if (quoted.isNotBlank()) {
@@ -761,6 +783,70 @@ fun PullRequestDetailSheet(
         Toast.makeText(context, "Asignados y milestone actualizados", Toast.LENGTH_SHORT).show()
       },
       onDismiss = { showMetaDialog = false }
+    )
+  }
+
+  if (showEditPrDialog) {
+    EditIssueContentDialog(
+      owner = owner,
+      repoName = repoName,
+      issueNumber = issue.number,
+      initialTitle = currentTitle,
+      initialBody = currentBody.orEmpty(),
+      apiService = apiService,
+      onSaved = { updated ->
+        currentTitle = updated.title
+        currentBody = updated.body
+        prDetail = prDetail?.copy(title = updated.title, body = updated.body)
+        onMetaUpdated(updated)
+        Toast.makeText(context, "PR actualizado", Toast.LENGTH_SHORT).show()
+      },
+      onDismiss = { showEditPrDialog = false }
+    )
+  }
+
+  editingComment?.let { target ->
+    EditCommentDialog(
+      owner = owner,
+      repoName = repoName,
+      comment = target,
+      apiService = apiService,
+      onSaved = { updated ->
+        comments = comments.map { if (it.id == updated.id) updated else it }
+        Toast.makeText(context, "Comentario actualizado", Toast.LENGTH_SHORT).show()
+      },
+      onDismiss = { editingComment = null }
+    )
+  }
+
+  deletingComment?.let { target ->
+    AlertDialog(
+      onDismissRequest = { deletingComment = null },
+      title = { Text(stringResource(R.string.delete_comment)) },
+      text = { Text("¿Eliminar este comentario de forma permanente?") },
+      confirmButton = {
+        Button(
+          onClick = {
+            deletingComment = null
+            scope.launch {
+              try {
+                val resp = apiService.deleteIssueComment(owner, repoName, target.id)
+                if (resp.isSuccessful) {
+                  comments = comments.filterNot { it.id == target.id }
+                  Toast.makeText(context, "Comentario eliminado", Toast.LENGTH_SHORT).show()
+                } else {
+                  Toast.makeText(context, "No se pudo eliminar (${resp.code()})", Toast.LENGTH_SHORT).show()
+                }
+              } catch (e: Exception) {
+                Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+              }
+            }
+          }
+        ) { Text("Eliminar") }
+      },
+      dismissButton = {
+        TextButton(onClick = { deletingComment = null }) { Text("Cancelar") }
+      }
     )
   }
 

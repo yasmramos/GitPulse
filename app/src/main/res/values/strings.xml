@@ -115,4 +115,13 @@
     <string name="edit_gist">Editar Gist</string>
     <string name="delete_gist">Eliminar Gist</string>
     <string name="explore_filters">Filtros</string>
+    <string name="edit_issue_pr">Editar título/descripción</string>
+    <string name="edit_comment">Editar comentario</string>
+    <string name="delete_comment">Eliminar comentario</string>
+    <string name="cancel_run">Cancelar run</string>
+    <string name="view_job_log">Ver log</string>
+    <string name="manage_labels">Gestionar etiquetas</string>
+    <string name="manage_milestones">Milestones</string>
+    <string name="collaborators">Colaboradores</string>
+    <string name="new_discussion">Nuevo debate</string>
 </resources>

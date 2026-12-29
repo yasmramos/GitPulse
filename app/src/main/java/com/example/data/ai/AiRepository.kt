@@ -132,6 +132,12 @@ interface AiRepository {
     releaseTitle: String,
     notes: String
   ): Flow<AiUiState>
+
+  fun diagnoseActionLogStream(
+    repoName: String,
+    jobName: String,
+    logTail: String
+  ): Flow<AiUiState>
 }
 
 class FirebaseAiRepository : AiRepository {
@@ -583,6 +589,30 @@ class FirebaseAiRepository : AiRepository {
       timeoutMessage = "Tiempo de espera agotado al redactar notas.",
       fallbackError = "No se pudieron redactar las notas con IA.",
       logLabel = "Draft release"
+    )
+  }
+
+  override fun diagnoseActionLogStream(
+    repoName: String,
+    jobName: String,
+    logTail: String
+  ): Flow<AiUiState> {
+    val prompt = """
+      Eres un ingeniero DevOps experto en GitHub Actions. Analiza EN ESPAÑOL y en Markdown el fragmento final del log del job '$jobName' en '$repoName'.
+
+      Extracto del log:
+      ${logTail.takeLast(6000)}
+
+      Organiza tu diagnóstico en:
+      ### Error detectado
+      ### Causa probable
+      ### Solución recomendada
+    """.trimIndent()
+    return streamPrompt(
+      prompt = prompt,
+      timeoutMessage = "Tiempo de espera agotado al analizar el log.",
+      fallbackError = "No se pudo analizar el log con IA.",
+      logLabel = "Diagnose action log"
     )
   }
 }

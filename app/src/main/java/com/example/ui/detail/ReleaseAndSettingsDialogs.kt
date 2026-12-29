@@ -204,6 +204,9 @@ fun CreateReleaseDialog(
 fun RepoSettingsDialog(
   repo: GitHubRepo,
   apiService: GitHubApiService,
+  onOpenLabels: (() -> Unit)? = null,
+  onOpenMilestones: (() -> Unit)? = null,
+  onOpenCollaborators: (() -> Unit)? = null,
   onUpdated: (GitHubRepo) -> Unit,
   onDismiss: () -> Unit
 ) {
@@ -252,6 +255,45 @@ fun RepoSettingsDialog(
         ) {
           Text("Repositorio privado", style = MaterialTheme.typography.bodyMedium)
           Switch(checked = isPrivate, onCheckedChange = { isPrivate = it })
+        }
+        if (onOpenLabels != null || onOpenMilestones != null || onOpenCollaborators != null) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+          ) {
+            onOpenLabels?.let { open ->
+              FilterChip(
+                selected = false,
+                onClick = {
+                  onDismiss()
+                  open()
+                },
+                label = { Text(stringResource(R.string.edit_labels), style = MaterialTheme.typography.labelSmall) }
+              )
+            }
+            onOpenMilestones?.let { open ->
+              FilterChip(
+                selected = false,
+                onClick = {
+                  onDismiss()
+                  open()
+                },
+                label = { Text(stringResource(R.string.manage_milestones), style = MaterialTheme.typography.labelSmall) }
+              )
+            }
+            onOpenCollaborators?.let { open ->
+              FilterChip(
+                selected = false,
+                onClick = {
+                  onDismiss()
+                  open()
+                },
+                label = { Text(stringResource(R.string.collaborators), style = MaterialTheme.typography.labelSmall) }
+              )
+            }
+          }
         }
         error?.let {
           Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)

@@ -396,7 +396,8 @@ data class GitHubOrg(
 // GraphQL API models (for Discussions & Projects v2)
 @JsonClass(generateAdapter = true)
 data class GraphQLRequest(
-  @Json(name = "query") val query: String
+  @Json(name = "query") val query: String,
+  @Json(name = "variables") val variables: Map<String, String>? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -507,10 +508,66 @@ data class GraphQLUserNode(
 )
 
 @JsonClass(generateAdapter = true)
+data class GraphQLDiscussionComment(
+  @Json(name = "id") val id: String? = null,
+  @Json(name = "body") val body: String = "",
+  @Json(name = "createdAt") val createdAt: String? = null,
+  @Json(name = "author") val author: GraphQLAuthorRef? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GraphQLDiscussionCommentsConnection(
+  @Json(name = "nodes") val nodes: List<GraphQLDiscussionComment?> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class GraphQLDiscussionDetail(
+  @Json(name = "id") val id: String,
+  @Json(name = "number") val number: Int = 0,
+  @Json(name = "title") val title: String = "",
+  @Json(name = "body") val body: String? = null,
+  @Json(name = "url") val url: String? = null,
+  @Json(name = "createdAt") val createdAt: String? = null,
+  @Json(name = "author") val author: GraphQLAuthorRef? = null,
+  @Json(name = "comments") val comments: GraphQLDiscussionCommentsConnection? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GraphQLDiscussionCategoryNode(
+  @Json(name = "id") val id: String,
+  @Json(name = "name") val name: String
+)
+
+@JsonClass(generateAdapter = true)
+data class GraphQLDiscussionCategoriesConnection(
+  @Json(name = "nodes") val nodes: List<GraphQLDiscussionCategoryNode?> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class GraphQLRepoNode(
+  @Json(name = "id") val id: String? = null,
+  @Json(name = "discussion") val discussion: GraphQLDiscussionDetail? = null,
+  @Json(name = "discussionCategories") val discussionCategories: GraphQLDiscussionCategoriesConnection? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class AddDiscussionCommentPayload(
+  @Json(name = "comment") val comment: GraphQLDiscussionComment? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateDiscussionPayload(
+  @Json(name = "discussion") val discussion: GitHubDiscussion? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class GraphQLData(
   @Json(name = "viewer") val viewer: GraphQLViewer? = null,
   @Json(name = "search") val search: GraphQLDiscussionSearch? = null,
-  @Json(name = "user") val user: GraphQLUserNode? = null
+  @Json(name = "user") val user: GraphQLUserNode? = null,
+  @Json(name = "repository") val repository: GraphQLRepoNode? = null,
+  @Json(name = "addDiscussionComment") val addDiscussionComment: AddDiscussionCommentPayload? = null,
+  @Json(name = "createDiscussion") val createDiscussion: CreateDiscussionPayload? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -785,5 +842,42 @@ data class UpdateRepoRequest(
 data class ReplaceTopicsRequest(
   @Json(name = "names") val names: List<String>
 )
+
+// Edit Issue / PR title & body
+@JsonClass(generateAdapter = true)
+data class UpdateIssueContentRequest(
+  @Json(name = "title") val title: String,
+  @Json(name = "body") val body: String
+)
+
+// Repo Labels Management
+@JsonClass(generateAdapter = true)
+data class CreateLabelRequest(
+  @Json(name = "name") val name: String,
+  @Json(name = "color") val color: String,
+  @Json(name = "description") val description: String? = null
+)
+
+// Repo Milestones Management
+@JsonClass(generateAdapter = true)
+data class CreateMilestoneRequest(
+  @Json(name = "title") val title: String,
+  @Json(name = "description") val description: String? = null,
+  @Json(name = "state") val state: String = "open"
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdateMilestoneRequest(
+  @Json(name = "state") val state: String? = null,
+  @Json(name = "title") val title: String? = null,
+  @Json(name = "description") val description: String? = null
+)
+
+// Repo Collaborators
+@JsonClass(generateAdapter = true)
+data class AddCollaboratorRequest(
+  @Json(name = "permission") val permission: String = "push"
+)
+
 
 

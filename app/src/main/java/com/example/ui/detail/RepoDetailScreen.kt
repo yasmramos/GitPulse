@@ -215,6 +215,9 @@ fun RepoDetailScreen(
   var releasesError by remember { mutableStateOf<String?>(null) }
   var showCreateReleaseDialog by remember { mutableStateOf(false) }
   var showRepoSettingsDialog by remember { mutableStateOf(false) }
+  var showManageLabelsDialog by remember { mutableStateOf(false) }
+  var showManageMilestonesDialog by remember { mutableStateOf(false) }
+  var showCollaboratorsDialog by remember { mutableStateOf(false) }
 
   val context = LocalContext.current
   val readmeCache = remember(context) { ReadmeCache(context) }
@@ -1256,6 +1259,20 @@ fun RepoDetailScreen(
       branches = branches,
       selectedBranch = selectedBranch,
       canCreateBranch = hasToken,
+      owner = owner,
+      repoName = repoName,
+      defaultBranch = repo?.defaultBranch ?: "main",
+      apiService = apiService,
+      onBranchDeleted = { deleted ->
+        branches = branches.filterNot { it.name == deleted }
+        if (selectedBranch == deleted) {
+          val fallback = repo?.defaultBranch ?: branches.firstOrNull()?.name ?: "main"
+          selectedBranch = fallback
+          currentPath = ""
+          loadContents("", branch = fallback)
+          loadCommits(branch = fallback)
+        }
+      },
       onCreateBranchClick = { showCreateBranchDialog = true },
       onSelect = { branch ->
         if (branch != selectedBranch) {
@@ -1458,11 +1475,43 @@ fun RepoDetailScreen(
     RepoSettingsDialog(
       repo = currentRepoForSettings,
       apiService = apiService,
+      onOpenLabels = { showManageLabelsDialog = true },
+      onOpenMilestones = { showManageMilestonesDialog = true },
+      onOpenCollaborators = { showCollaboratorsDialog = true },
       onUpdated = { updated ->
         repo = updated
         Toast.makeText(context, "Ajustes del repositorio guardados", Toast.LENGTH_SHORT).show()
       },
       onDismiss = { showRepoSettingsDialog = false }
+    )
+  }
+
+  if (showManageLabelsDialog) {
+    ManageLabelsDialog(
+      owner = owner,
+      repoName = repoName,
+      apiService = apiService,
+      onLabelsChanged = { updated -> repoLabels = updated },
+      onDismiss = { showManageLabelsDialog = false }
+    )
+  }
+
+  if (showManageMilestonesDialog) {
+    ManageMilestonesDialog(
+      owner = owner,
+      repoName = repoName,
+      apiService = apiService,
+      onDismiss = { showManageMilestonesDialog = false }
+    )
+  }
+
+  if (showCollaboratorsDialog) {
+    CollaboratorsDialog(
+      owner = owner,
+      repoName = repoName,
+      apiService = apiService,
+      onUserClick = onOwnerClick,
+      onDismiss = { showCollaboratorsDialog = false }
     )
   }
 }
