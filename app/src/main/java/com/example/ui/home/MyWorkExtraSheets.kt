@@ -707,6 +707,7 @@ private fun CreateDiscussionDialog(
 @Composable
 fun MyWorkProjectsSheet(
   apiService: GitHubApiService,
+  onOpenRepo: (String, String) -> Unit = { _, _ -> },
   onDismiss: () -> Unit
 ) {
   val context = LocalContext.current
@@ -715,6 +716,7 @@ fun MyWorkProjectsSheet(
 
   var showClosed by remember { mutableStateOf(false) }
   var projects by remember { mutableStateOf<List<GitHubProjectV2>>(emptyList()) }
+  var selectedProject by remember { mutableStateOf<GitHubProjectV2?>(null) }
   var isLoading by remember { mutableStateOf(true) }
   var errorMsg by remember { mutableStateOf<String?>(null) }
 
@@ -823,8 +825,12 @@ fun MyWorkProjectsSheet(
                 modifier = Modifier
                   .fillMaxWidth()
                   .clip(MaterialTheme.shapes.medium)
-                  .clickable(enabled = !project.url.isNullOrBlank()) {
-                    project.url?.let { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }
+                  .clickable {
+                    if (!project.id.isNullOrBlank()) {
+                      selectedProject = project
+                    } else {
+                      project.url?.let { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }
+                    }
                   },
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
@@ -888,6 +894,18 @@ fun MyWorkProjectsSheet(
         }
       }
     }
+  }
+
+  selectedProject?.let { proj ->
+    ProjectBoardSheet(
+      project = proj,
+      apiService = apiService,
+      onOpenRepo = { owner, repo ->
+        onDismiss()
+        onOpenRepo(owner, repo)
+      },
+      onDismiss = { selectedProject = null }
+    )
   }
 }
 

@@ -93,6 +93,7 @@ import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Streaming
 import retrofit2.http.Query
+import retrofit2.http.Url
 
 interface GitHubApiService {
 
@@ -883,6 +884,27 @@ interface GitHubApiService {
     @Path("repo") repo: String,
     @Path("artifact_id") artifactId: Long
   ): Response<ResponseBody>
+
+  // Release Assets & Direct URL Streaming
+  @Streaming
+  @GET
+  suspend fun downloadUrl(
+    @Url url: String
+  ): Response<ResponseBody>
+
+  // Organization Members & Repositories
+  @GET("orgs/{org}/public_members")
+  suspend fun getOrgPublicMembers(
+    @Path("org") org: String,
+    @Query("per_page") perPage: Int = 30
+  ): List<GitHubUser>
+
+  @GET("orgs/{org}/repos")
+  suspend fun getOrgRepos(
+    @Path("org") org: String,
+    @Query("sort") sort: String = "updated",
+    @Query("per_page") perPage: Int = 30
+  ): List<GitHubRepo>
 
   companion object {
     private const val BASE_URL = "https://api.github.com/"

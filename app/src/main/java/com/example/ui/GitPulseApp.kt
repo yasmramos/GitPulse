@@ -52,6 +52,8 @@ import com.example.data.local.SettingsRepository
 import com.example.data.local.StartTab
 import com.example.data.model.GitHubRepo
 import com.example.data.remote.GitHubApiService
+import com.example.notifications.AppShortcutsManager
+import com.example.notifications.GitPulseWidgetProvider
 import com.example.ui.ai.AiHubScreen
 import com.example.ui.bookmarks.BookmarksScreen
 import com.example.ui.detail.RepoDetailScreen
@@ -87,10 +89,28 @@ fun GitPulseApp(
     GitHubApiService.create(tokenProvider = { settingsRepository.currentToken() })
   }
 
+  val items = remember {
+    listOf(Screen.Home, Screen.Inbox, Screen.Explore, Screen.AiHub, Screen.Settings)
+  }
+  val recentRepos by settingsRepository.recentRepos.collectAsStateWithLifecycle()
+
+  LaunchedEffect(recentRepos) {
+    AppShortcutsManager.syncDynamicShortcuts(context, recentRepos)
+    GitPulseWidgetProvider.requestRefresh(context)
+  }
+
   LaunchedEffect(deepLinkRoute) {
     val route = deepLinkRoute ?: return@LaunchedEffect
-    navController.navigate(route) {
-      launchSingleTop = true
+    if (route in items.map { it.route }) {
+      navController.navigate(route) {
+        popUpTo(navController.graph.startDestinationId) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+      }
+    } else {
+      navController.navigate(route) {
+        launchSingleTop = true
+      }
     }
     onDeepLinkConsumed()
   }
@@ -101,10 +121,6 @@ fun GitPulseApp(
   val bookmarks by bookmarkDao.getAllBookmarks().collectAsStateWithLifecycle(initialValue = emptyList())
   val bookmarkedIds = remember(bookmarks) { bookmarks.map { it.id }.toSet() }
   val coroutineScope = rememberCoroutineScope()
-
-  val items = remember {
-    listOf(Screen.Home, Screen.Inbox, Screen.Explore, Screen.AiHub, Screen.Settings)
-  }
 
   fun toggleBookmark(repo: GitHubRepo) {
     coroutineScope.launch {
@@ -262,6 +278,7 @@ fun GitPulseApp(
           onRepoClick = { owner, repo ->
             navController.navigate("repo_detail/${Uri.encode(owner)}/${Uri.encode(repo)}")
           },
+          apiService = apiService,
           onBackClick = { navController.popBackStack() }
         )
       }
@@ -272,6 +289,12 @@ fun GitPulseApp(
         SettingsScreen(
           apiService = apiService,
           settingsRepository = settingsRepository,
+          bookmarks = bookmarks,
+          onRestoreBookmarks = { imported ->
+            coroutineScope.launch {
+              imported.forEach { bookmarkDao.insertBookmark(it) }
+            }
+          },
           onUserClick = { username ->
             navController.navigate("user_profile/${Uri.encode(username)}")
           }

@@ -4,6 +4,8 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
 
 enum class ThemeMode(val key: String) {
   SYSTEM("system"),
@@ -41,6 +43,11 @@ enum class CodeFontScale(val key: String, val spSize: Int) {
 data class SavedAccount(
   val label: String,
   val token: String
+)
+
+data class ImportedBackupResult(
+  val bookmarks: List<BookmarkEntity>,
+  val appliedSettingsCount: Int
 )
 
 class SettingsRepository(context: Context) {
@@ -207,6 +214,107 @@ class SettingsRepository(context: Context) {
     val raw = prefs.getString(key, "").orEmpty()
     if (raw.isBlank()) return emptyList()
     return raw.split(SEPARATOR).filter { it.isNotBlank() }
+  }
+
+  fun exportConfigJson(bookmarks: List<BookmarkEntity>): String {
+    val root = JSONObject()
+    root.put("version", 1)
+    root.put("themeMode", _themeMode.value.key)
+    root.put("startTab", _startTab.value.key)
+    root.put("codeFontScale", _codeFontScale.value.key)
+    root.put("codeWordWrap", _codeWordWrap.value)
+    root.put("inboxDefaultAll", _inboxDefaultAll.value)
+    root.put("recentSearches", JSONArray(_recentSearches.value))
+    root.put("recentRepos", JSONArray(_recentRepos.value))
+
+    val bookmarksArray = JSONArray()
+    bookmarks.forEach { b ->
+      bookmarksArray.put(
+        JSONObject().apply {
+          put("id", b.id)
+          put("name", b.name)
+          put("fullName", b.fullName)
+          put("description", b.description ?: JSONObject.NULL)
+          put("htmlUrl", b.htmlUrl)
+          put("stargazersCount", b.stargazersCount)
+          put("forksCount", b.forksCount)
+          put("language", b.language ?: JSONObject.NULL)
+          put("ownerLogin", b.ownerLogin)
+          put("ownerAvatarUrl", b.ownerAvatarUrl ?: JSONObject.NULL)
+        }
+      )
+    }
+    root.put("bookmarks", bookmarksArray)
+    return root.toString(2)
+  }
+
+  fun importConfigJson(rawJson: String): ImportedBackupResult {
+    val root = JSONObject(rawJson)
+    var applied = 0
+
+    if (root.has("themeMode")) {
+      setThemeMode(ThemeMode.fromKey(root.optString("themeMode")))
+      applied++
+    }
+    if (root.has("startTab")) {
+      setStartTab(StartTab.fromKey(root.optString("startTab")))
+      applied++
+    }
+    if (root.has("codeFontScale")) {
+      setCodeFontScale(CodeFontScale.fromKey(root.optString("codeFontScale")))
+      applied++
+    }
+    if (root.has("codeWordWrap")) {
+      setCodeWordWrap(root.optBoolean("codeWordWrap", false))
+      applied++
+    }
+    if (root.has("inboxDefaultAll")) {
+      setInboxDefaultAll(root.optBoolean("inboxDefaultAll", false))
+      applied++
+    }
+
+    root.optJSONArray("recentSearches")?.let { arr ->
+      val items = (0 until arr.length()).mapNotNull { i -> arr.optString(i).takeIf { it.isNotBlank() } }.take(6)
+      prefs.edit().putString(KEY_RECENT_SEARCHES, items.joinToString(SEPARATOR)).apply()
+      _recentSearches.value = items
+      applied++
+    }
+
+    root.optJSONArray("recentRepos")?.let { arr ->
+      val items = (0 until arr.length()).mapNotNull { i -> arr.optString(i).takeIf { it.contains("/") } }.take(8)
+      prefs.edit().putString(KEY_RECENT_REPOS, items.joinToString(SEPARATOR)).apply()
+      _recentRepos.value = items
+      applied++
+    }
+
+    val parsedBookmarks = mutableListOf<BookmarkEntity>()
+    root.optJSONArray("bookmarks")?.let { arr ->
+      for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        val id = obj.optLong("id", 0L)
+        val name = obj.optString("name")
+        val fullName = obj.optString("fullName")
+        val htmlUrl = obj.optString("htmlUrl")
+        val ownerLogin = obj.optString("ownerLogin")
+        if (id > 0L && name.isNotBlank() && fullName.isNotBlank() && ownerLogin.isNotBlank()) {
+          parsedBookmarks.add(
+            BookmarkEntity(
+              id = id,
+              name = name,
+              fullName = fullName,
+              description = if (obj.isNull("description")) null else obj.optString("description"),
+              htmlUrl = htmlUrl.ifBlank { "https://github.com/$fullName" },
+              stargazersCount = obj.optInt("stargazersCount", 0),
+              forksCount = obj.optInt("forksCount", 0),
+              language = if (obj.isNull("language")) null else obj.optString("language"),
+              ownerLogin = ownerLogin,
+              ownerAvatarUrl = if (obj.isNull("ownerAvatarUrl")) null else obj.optString("ownerAvatarUrl")
+            )
+          )
+        }
+      }
+    }
+    return ImportedBackupResult(bookmarks = parsedBookmarks, appliedSettingsCount = applied)
   }
 
   companion object {

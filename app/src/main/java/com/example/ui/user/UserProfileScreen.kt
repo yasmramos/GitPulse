@@ -74,6 +74,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.local.SettingsRepository
 import com.example.data.model.ContributionCalendar
+import com.example.data.model.GitHubProjectV2
 import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubUser
 import com.example.data.model.GraphQLRequest
@@ -84,6 +85,7 @@ import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.RepoItemCard
 import com.example.ui.components.UserItemCard
+import com.example.ui.home.ProjectBoardSheet
 import kotlinx.coroutines.launch
 
 private enum class SocialListMode { FOLLOWERS, FOLLOWING }
@@ -105,6 +107,9 @@ fun UserProfileScreen(
 
   var user by remember { mutableStateOf<GitHubUser?>(null) }
   var userRepos by remember { mutableStateOf<List<GitHubRepo>>(emptyList()) }
+  var orgMembers by remember { mutableStateOf<List<GitHubUser>>(emptyList()) }
+  var orgProjects by remember { mutableStateOf<List<GitHubProjectV2>>(emptyList()) }
+  var selectedOrgProject by remember { mutableStateOf<GitHubProjectV2?>(null) }
   var calendar by remember { mutableStateOf<ContributionCalendar?>(null) }
   var isFollowing by remember { mutableStateOf(false) }
   var isOwnProfile by remember { mutableStateOf(false) }
@@ -120,11 +125,46 @@ fun UserProfileScreen(
   fun loadProfile() {
     isLoading = true
     errorMessage = null
+    orgMembers = emptyList()
+    orgProjects = emptyList()
     scope.launch {
       try {
-        user = apiService.getUser(username)
-        userRepos = apiService.getUserRepos(username)
-        if (hasToken) {
+        val loadedUser = apiService.getUser(username)
+        user = loadedUser
+        val isOrg = loadedUser.type.equals("Organization", ignoreCase = true)
+        userRepos = if (isOrg) {
+          try {
+            apiService.getOrgRepos(username)
+          } catch (_: Exception) {
+            apiService.getUserRepos(username)
+          }
+        } else {
+          apiService.getUserRepos(username)
+        }
+        if (isOrg) {
+          try {
+            orgMembers = apiService.getOrgPublicMembers(username, perPage = 24)
+          } catch (_: Exception) { }
+          if (hasToken) {
+            try {
+              val safeOrg = username.replace("\"", "")
+              val orgProjQ = """
+                query {
+                  organization(login: "$safeOrg") {
+                    projectsV2(first: 15, orderBy: {field: UPDATED_AT, direction: DESC}) {
+                      nodes {
+                        id number title url shortDescription closed public updatedAt
+                        items { totalCount }
+                      }
+                    }
+                  }
+                }
+              """.trimIndent()
+              orgProjects = apiService.executeGraphQL(GraphQLRequest(orgProjQ))
+                .data?.organization?.projectsV2?.nodes.orEmpty().filterNotNull()
+            } catch (_: Exception) { }
+          }
+        } else if (hasToken) {
           try {
             val me = apiService.getAuthenticatedUser()
             isOwnProfile = me.login.equals(username, ignoreCase = true)
@@ -380,6 +420,109 @@ fun UserProfileScreen(
               }
             }
 
+            // Organization Public Members
+            if (orgMembers.isNotEmpty()) {
+              item {
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                  Text(
+                    text = "${stringResource(R.string.org_members)} (${orgMembers.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
+                  )
+                  Row(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .horizontalScroll(rememberScrollState())
+                      .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                  ) {
+                    orgMembers.forEach { member ->
+                      Card(
+                        modifier = Modifier
+                          .clip(MaterialTheme.shapes.medium)
+                          .clickable { onUserClick(member.login) },
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                      ) {
+                        Row(
+                          modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                          verticalAlignment = Alignment.CenterVertically,
+                          horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                          if (!member.avatarUrl.isNullOrEmpty()) {
+                            AsyncImage(
+                              model = member.avatarUrl,
+                              contentDescription = member.login,
+                              modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                            )
+                          }
+                          Text(
+                            text = "@${member.login}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium
+                          )
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+
+            // Organization Projects v2
+            if (orgProjects.isNotEmpty()) {
+              item {
+                Column(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                  verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                  Text(
+                    text = "${stringResource(R.string.org_projects)} (${orgProjects.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                  )
+                  orgProjects.take(6).forEach { proj ->
+                    Card(
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.medium)
+                        .clickable { selectedOrgProject = proj },
+                      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                      Row(
+                        modifier = Modifier
+                          .fillMaxWidth()
+                          .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                      ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                          Text(proj.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                          Text(
+                            text = "#${proj.number} · ${proj.items?.totalCount ?: 0} elementos",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                          )
+                        }
+                        Text(
+                          text = "Abrir tablero",
+                          style = MaterialTheme.typography.labelMedium,
+                          color = MaterialTheme.colorScheme.primary
+                        )
+                      }
+                    }
+                  }
+                }
+              }
+            }
+
             item {
               Text(
                 text = "Repositorios públicos (${userRepos.size})",
@@ -426,6 +569,15 @@ fun UserProfileScreen(
         Toast.makeText(context, "Perfil actualizado", Toast.LENGTH_SHORT).show()
       },
       onDismiss = { showEditProfileDialog = false }
+    )
+  }
+
+  selectedOrgProject?.let { proj ->
+    ProjectBoardSheet(
+      project = proj,
+      apiService = apiService,
+      onOpenRepo = onRepoClick,
+      onDismiss = { selectedOrgProject = null }
     )
   }
 }

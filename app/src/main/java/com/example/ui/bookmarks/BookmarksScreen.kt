@@ -1,44 +1,60 @@
 package com.example.ui.bookmarks
 
+import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.SearchOff
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.BookmarkEntity
+import com.example.data.local.BookmarksOfflineRepository
 import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubUser
+import com.example.data.remote.GitHubApiService
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.RepoItemCard
+import com.example.ui.theme.GithubGreenLight
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -46,8 +62,15 @@ fun BookmarksScreen(
   bookmarks: List<BookmarkEntity>,
   onToggleBookmark: (GitHubRepo) -> Unit,
   onRepoClick: (String, String) -> Unit,
+  apiService: GitHubApiService? = null,
   onBackClick: (() -> Unit)? = null
 ) {
+  val context = LocalContext.current
+  val offlineRepo = remember(context) { BookmarksOfflineRepository(context) }
+  val scope = rememberCoroutineScope()
+  var isSyncingOffline by remember { mutableStateOf(false) }
+  var syncRevision by remember { mutableIntStateOf(0) }
+
   var filterText by remember { mutableStateOf("") }
   val filtered by remember(bookmarks, filterText) {
     derivedStateOf {
@@ -80,6 +103,45 @@ fun BookmarksScreen(
         if (onBackClick != null) {
           IconButton(onClick = onBackClick, modifier = Modifier.testTag("bookmarks_back_btn")) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+          }
+        }
+      },
+      actions = {
+        if (bookmarks.isNotEmpty() && apiService != null) {
+          OutlinedButton(
+            enabled = !isSyncingOffline,
+            onClick = {
+              isSyncingOffline = true
+              scope.launch {
+                var synced = 0
+                bookmarks.forEach { bm ->
+                  if (offlineRepo.syncRepo(apiService, bm.ownerLogin, bm.name)) {
+                    synced++
+                  }
+                }
+                syncRevision++
+                isSyncingOffline = false
+                Toast.makeText(
+                  context,
+                  "$synced de ${bookmarks.size} guardados para lectura offline",
+                  Toast.LENGTH_SHORT
+                ).show()
+              }
+            },
+            modifier = Modifier
+              .padding(end = 8.dp)
+              .testTag("sync_bookmarks_offline_btn")
+          ) {
+            if (isSyncingOffline) {
+              CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            } else {
+              Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = if (isSyncingOffline) "Sincronizando…" else stringResource(R.string.sync_offline),
+              style = MaterialTheme.typography.labelSmall
+            )
           }
         }
       }
@@ -148,6 +210,9 @@ fun BookmarksScreen(
           contentPadding = PaddingValues(vertical = 8.dp)
         ) {
           items(filtered, key = { it.id }) { bookmark ->
+            val synced = remember(bookmark.id, syncRevision) {
+              offlineRepo.isSynced(bookmark.ownerLogin, bookmark.name)
+            }
             val repo = GitHubRepo(
               id = bookmark.id,
               name = bookmark.name,
@@ -163,12 +228,35 @@ fun BookmarksScreen(
                 avatarUrl = bookmark.ownerAvatarUrl
               )
             )
-            RepoItemCard(
-              repo = repo,
-              isBookmarked = true,
-              onRepoClick = { onRepoClick(bookmark.ownerLogin, bookmark.name) },
-              onBookmarkClick = { onToggleBookmark(repo) }
-            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+              RepoItemCard(
+                repo = repo,
+                isBookmarked = true,
+                onRepoClick = { onRepoClick(bookmark.ownerLogin, bookmark.name) },
+                onBookmarkClick = { onToggleBookmark(repo) }
+              )
+              if (synced) {
+                Row(
+                  modifier = Modifier
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 4.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                  Icon(
+                    Icons.Default.CloudDone,
+                    contentDescription = null,
+                    tint = GithubGreenLight,
+                    modifier = Modifier.size(14.dp)
+                  )
+                  Text(
+                    text = "README y archivos raíz disponibles sin conexión",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = GithubGreenLight
+                  )
+                }
+              }
+            }
           }
         }
       }

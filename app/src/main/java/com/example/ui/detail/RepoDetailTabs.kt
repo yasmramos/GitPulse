@@ -66,6 +66,8 @@ import com.example.data.ai.AiRepository
 import com.example.data.ai.AiUiState
 import com.example.data.model.GitHubCommitItem
 import com.example.data.model.GitHubRelease
+import com.example.data.remote.GitHubApiService
+import com.example.data.util.DownloadsHelper
 import com.example.data.util.GitHubFormatters
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
@@ -238,6 +240,7 @@ fun ReleasesTabContent(
   isLoading: Boolean,
   error: String?,
   repoFullName: String = "",
+  apiService: GitHubApiService? = null,
   aiRepository: AiRepository? = null,
   canCreateRelease: Boolean = false,
   onCreateReleaseClick: () -> Unit = {},
@@ -248,6 +251,7 @@ fun ReleasesTabContent(
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   var aiSummaries by remember { mutableStateOf<Map<Long, AiUiState>>(emptyMap()) }
+  var downloadingAssetId by remember { mutableStateOf<Long?>(null) }
 
   Column(modifier = Modifier.fillMaxSize()) {
     if (canCreateRelease) {
@@ -473,17 +477,48 @@ fun ReleasesTabContent(
               )
               Spacer(modifier = Modifier.height(4.dp))
               release.assets.take(8).forEach { asset ->
+                val isDownloadingThis = downloadingAssetId == asset.id
                 Row(
                   modifier = Modifier
                     .fillMaxWidth()
                     .clip(MaterialTheme.shapes.small)
-                    .clickable {
-                      context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(asset.browserDownloadUrl)))
+                    .clickable(enabled = downloadingAssetId == null) {
+                      if (apiService == null) {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(asset.browserDownloadUrl)))
+                      } else {
+                        downloadingAssetId = asset.id
+                        scope.launch {
+                          try {
+                            val resp = apiService.downloadUrl(asset.browserDownloadUrl)
+                            val body = resp.body()
+                            if (resp.isSuccessful && body != null) {
+                              val mime = if (asset.name.endsWith(".apk", ignoreCase = true)) {
+                                "application/vnd.android.package-archive"
+                              } else {
+                                "application/octet-stream"
+                              }
+                              val saved = DownloadsHelper.saveToDownloads(context, asset.name, mime, body)
+                              Toast.makeText(context, "Guardado en $saved", Toast.LENGTH_LONG).show()
+                            } else {
+                              Toast.makeText(context, "No se pudo descargar (${resp.code()})", Toast.LENGTH_SHORT).show()
+                            }
+                          } catch (e: Exception) {
+                            Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+                          } finally {
+                            downloadingAssetId = null
+                          }
+                        }
+                      }
                     }
-                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                    .padding(vertical = 8.dp, horizontal = 4.dp)
+                    .testTag("release_asset_${asset.id}"),
                   verticalAlignment = Alignment.CenterVertically
                 ) {
-                  Icon(Icons.Default.Download, contentDescription = "Descargar", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                  if (isDownloadingThis) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                  } else {
+                    Icon(Icons.Default.Download, contentDescription = "Descargar", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                  }
                   Spacer(modifier = Modifier.width(8.dp))
                   Text(
                     text = asset.name,
@@ -495,7 +530,7 @@ fun ReleasesTabContent(
                   )
                   Spacer(modifier = Modifier.width(6.dp))
                   Text(
-                    text = GitHubFormatters.formatBytes(asset.size),
+                    text = if (isDownloadingThis) "Descargando…" else GitHubFormatters.formatBytes(asset.size),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                   )

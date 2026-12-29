@@ -35,12 +35,27 @@
                 <data android:scheme="https" android:host="www.github.com" />
                 <data android:scheme="http" android:host="www.github.com" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <service
             android:name=".notifications.NotificationsPollJobService"
             android:permission="android.permission.BIND_JOB_SERVICE"
             android:exported="false" />
+
+        <receiver
+            android:name=".notifications.GitPulseWidgetProvider"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.action.REFRESH_GITPULSE_WIDGET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/gitpulse_widget_info" />
+        </receiver>
     </application>
 
 </manifest>

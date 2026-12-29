@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PersonPin
 import androidx.compose.material.icons.filled.PostAdd
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -107,6 +108,8 @@ import com.example.data.model.GitHubContentItem
 import com.example.data.model.GitHubIssue
 import com.example.data.model.GitHubIssueComment
 import com.example.data.model.GitHubLabel
+import com.example.data.model.GraphQLBlameRange
+import com.example.data.model.GraphQLRequest
 import com.example.data.model.UpdateFileRequest
 import com.example.data.model.UpdateIssueRequest
 import com.example.data.remote.GitHubApiService
@@ -146,6 +149,10 @@ fun CodeViewerSheet(
   var fileCommits by remember(fileName) { mutableStateOf<List<GitHubCommitItem>>(emptyList()) }
   var isHistoryLoading by remember(fileName) { mutableStateOf(false) }
   var historyError by remember(fileName) { mutableStateOf<String?>(null) }
+  var showBlame by remember(fileName) { mutableStateOf(false) }
+  var blameRanges by remember(fileName) { mutableStateOf<List<GraphQLBlameRange>>(emptyList()) }
+  var isBlameLoading by remember(fileName) { mutableStateOf(false) }
+  var blameError by remember(fileName) { mutableStateOf<String?>(null) }
   var isEditing by remember(fileName) { mutableStateOf(false) }
   var showDeleteDialog by remember(fileName) { mutableStateOf(false) }
   var isDeleting by remember(fileName) { mutableStateOf(false) }
@@ -240,12 +247,18 @@ fun CodeViewerSheet(
           }
         }
         if (!content.isNullOrBlank() && !isLoading) {
+          Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically
+          ) {
           if (canEdit && !fileSha.isNullOrBlank() && apiService != null) {
             IconButton(
               onClick = {
                 isEditing = !isEditing
                 if (isEditing) {
                   showAiExplanation = false
+                  showHistory = false
+                  showBlame = false
                   showSearch = false
                   editedContent = content
                   commitError = null
@@ -289,6 +302,7 @@ fun CodeViewerSheet(
                   showHistory = false
                 } else {
                   showHistory = true
+                  showBlame = false
                   showAiExplanation = false
                   if (fileCommits.isEmpty() && apiService != null && owner.isNotBlank() && repoName.isNotBlank()) {
                     isHistoryLoading = true
@@ -321,10 +335,90 @@ fun CodeViewerSheet(
             }
             IconButton(
               onClick = {
+                if (showBlame) {
+                  showBlame = false
+                } else {
+                  showBlame = true
+                  showHistory = false
+                  showAiExplanation = false
+                  if (blameRanges.isEmpty()) {
+                    if (!canEdit || apiService == null || owner.isBlank() || repoName.isBlank()) {
+                      blameError = "Conecta tu token personal en Ajustes para consultar Git Blame."
+                    } else {
+                      isBlameLoading = true
+                      blameError = null
+                      scope.launch {
+                        try {
+                          val gql = """
+                            query(${'$'}owner: String!, ${'$'}name: String!, ${'$'}branch: String!, ${'$'}path: String!) {
+                              repository(owner: ${'$'}owner, name: ${'$'}name) {
+                                ref(qualifiedName: ${'$'}branch) {
+                                  target {
+                                    ... on Commit {
+                                      blame(path: ${'$'}path) {
+                                        ranges {
+                                          startingLine
+                                          endingLine
+                                          commit {
+                                            abbreviatedOid
+                                            messageHeadline
+                                            committedDate
+                                            author {
+                                              name
+                                              user { login }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          """.trimIndent()
+                          val resp = apiService.executeGraphQL(
+                            GraphQLRequest(
+                              query = gql,
+                              variables = mapOf(
+                                "owner" to owner,
+                                "name" to repoName,
+                                "branch" to branch.ifBlank { "HEAD" },
+                                "path" to fileName
+                              )
+                            )
+                          )
+                          val ranges = resp.data?.repository?.ref?.target?.blame?.ranges.orEmpty()
+                          if (ranges.isNotEmpty()) {
+                            blameRanges = ranges
+                          } else {
+                            blameError = resp.errors?.firstOrNull()?.message
+                              ?: "No hay datos de autoría (Blame) disponibles para esta ruta."
+                          }
+                        } catch (e: Exception) {
+                          blameError = GitHubFormatters.errorMessageSpanish(e)
+                        } finally {
+                          isBlameLoading = false
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              modifier = Modifier.testTag("code_blame_toggle_btn")
+            ) {
+              Icon(
+                imageVector = Icons.Default.PersonPin,
+                contentDescription = stringResource(R.string.file_blame),
+                tint = if (showBlame) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+              )
+            }
+            IconButton(
+              onClick = {
                 if (showAiExplanation) {
                   showAiExplanation = false
                 } else {
                   showHistory = false
+                  showBlame = false
                   explainWithAi()
                 }
               },
@@ -371,30 +465,31 @@ fun CodeViewerSheet(
               }
             }
           }
-        }
-        if (!isEditing) {
-          if (owner.isNotBlank() && repoName.isNotBlank()) {
+          if (!isEditing) {
+            if (owner.isNotBlank() && repoName.isNotBlank()) {
+              IconButton(
+                onClick = {
+                  val targetBranch = branch.ifBlank { "main" }
+                  val permalink = "https://github.com/$owner/$repoName/blob/$targetBranch/$fileName"
+                  val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                  clip.setPrimaryClip(ClipData.newPlainText(fileName, permalink))
+                  Toast.makeText(context, "Enlace copiado", Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.testTag("code_copy_permalink_btn")
+              ) {
+                Icon(Icons.Default.Link, contentDescription = stringResource(R.string.copy_permalink))
+              }
+            }
             IconButton(
               onClick = {
-                val targetBranch = branch.ifBlank { "main" }
-                val permalink = "https://github.com/$owner/$repoName/blob/$targetBranch/$fileName"
                 val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clip.setPrimaryClip(ClipData.newPlainText(fileName, permalink))
-                Toast.makeText(context, "Enlace copiado", Toast.LENGTH_SHORT).show()
-              },
-              modifier = Modifier.testTag("code_copy_permalink_btn")
+                clip.setPrimaryClip(ClipData.newPlainText(fileName, content.orEmpty()))
+                Toast.makeText(context, context.getString(R.string.copied_toast), Toast.LENGTH_SHORT).show()
+              }
             ) {
-              Icon(Icons.Default.Link, contentDescription = stringResource(R.string.copy_permalink))
+              Icon(Icons.Default.ContentCopy, contentDescription = stringResource(R.string.copy_code))
             }
           }
-          IconButton(
-            onClick = {
-              val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-              clip.setPrimaryClip(ClipData.newPlainText(fileName, content.orEmpty()))
-              Toast.makeText(context, context.getString(R.string.copied_toast), Toast.LENGTH_SHORT).show()
-            }
-          ) {
-            Icon(Icons.Default.ContentCopy, contentDescription = stringResource(R.string.copy_code))
           }
         }
       }
@@ -539,6 +634,96 @@ fun CodeViewerSheet(
                     )
                   }
                   HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(top = 6.dp))
+                }
+              }
+            }
+          }
+        }
+
+        showBlame -> {
+          Surface(
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 160.dp, max = 430.dp),
+            color = MaterialTheme.colorScheme.surface,
+            shape = MaterialTheme.shapes.small,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+          ) {
+            when {
+              isBlameLoading -> Box(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(180.dp),
+                contentAlignment = Alignment.Center
+              ) { CircularProgressIndicator() }
+
+              blameError != null -> Text(
+                text = blameError.orEmpty(),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(14.dp)
+              )
+
+              else -> LazyColumn(
+                contentPadding = PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+              ) {
+                items(blameRanges, key = { "${it.startingLine}-${it.endingLine}-${it.commit?.abbreviatedOid}" }) { range ->
+                  val startIdx = (range.startingLine - 1).coerceAtLeast(0)
+                  val endIdx = range.endingLine.coerceAtMost(lines.size)
+                  val snippet = if (startIdx < endIdx) {
+                    lines.subList(startIdx, endIdx).take(12).joinToString("\n")
+                  } else ""
+                  val authorName = range.commit?.author?.user?.login?.let { "@$it" }
+                    ?: range.commit?.author?.name
+                    ?: "Autor"
+                  val rel = GitHubFormatters.formatRelativeTime(range.commit?.committedDate)
+                  Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                  ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                      Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                      ) {
+                        Text(
+                          text = "L${range.startingLine}–${range.endingLine} · $authorName",
+                          style = MaterialTheme.typography.labelMedium,
+                          fontWeight = FontWeight.Bold,
+                          color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                          text = listOfNotNull(range.commit?.abbreviatedOid, rel.takeIf { it.isNotEmpty() }).joinToString(" · "),
+                          fontFamily = JetBrainsMonoFontFamily,
+                          style = MaterialTheme.typography.labelSmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                      }
+                      range.commit?.messageHeadline?.takeIf { it.isNotBlank() }?.let { headline ->
+                        Text(
+                          text = headline,
+                          style = MaterialTheme.typography.bodySmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis
+                        )
+                      }
+                      if (snippet.isNotBlank()) {
+                        Text(
+                          text = snippet,
+                          fontFamily = JetBrainsMonoFontFamily,
+                          style = MaterialTheme.typography.labelSmall.copy(fontSize = (codeFontSizeSp - 1).coerceAtLeast(10).sp),
+                          color = MaterialTheme.colorScheme.onSurface,
+                          maxLines = 8,
+                          overflow = TextOverflow.Ellipsis
+                        )
+                      }
+                    }
+                  }
                 }
               }
             }

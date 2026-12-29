@@ -8,18 +8,23 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.BookmarkEntity
+import com.example.data.local.BookmarksOfflineRepository
 import com.example.data.local.CodeFontScale
 import com.example.data.local.ReadmeCache
 import com.example.data.local.SavedAccount
 import com.example.data.local.SettingsRepository
 import com.example.data.local.StartTab
 import com.example.data.local.ThemeMode
+import com.example.data.model.GitHubContentItem
 import com.example.data.util.DeepLinkParser
 import com.example.data.util.GitHubFormatters
+import com.example.notifications.AppShortcutsManager
 import com.example.notifications.NotificationsScheduler
 import com.example.ui.components.EmptyStateView
 import com.example.ui.theme.GitPulseTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -61,6 +66,14 @@ class GitPulseUnitAndRobolectricTest {
       putExtra(NotificationsScheduler.EXTRA_REPO_NAME, "guava")
     }
     assertEquals("repo_detail/google/guava", DeepLinkParser.parseIntent(notifIntent))
+
+    assertEquals("explore", DeepLinkParser.parseUrl("gitpulse://nav/explore"))
+    assertEquals("inbox", DeepLinkParser.parseUrl("gitpulse://nav/inbox"))
+    assertEquals("bookmarks", DeepLinkParser.parseUrl("gitpulse://nav/bookmarks"))
+    val shortcutIntent = Intent().apply {
+      putExtra(AppShortcutsManager.EXTRA_SHORTCUT_ROUTE, "repo_detail/JetBrains/kotlin")
+    }
+    assertEquals("repo_detail/JetBrains/kotlin", DeepLinkParser.parseIntent(shortcutIntent))
   }
 
   @Test
@@ -149,5 +162,81 @@ class GitPulseUnitAndRobolectricTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithText("Sin resultados").assertIsDisplayed()
     composeTestRule.onNodeWithText("Prueba con otro término de búsqueda").assertIsDisplayed()
+  }
+
+  @Test
+  fun `settings backup json exports and imports preferences and bookmarks without leaking token`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = SettingsRepository(context)
+    repo.saveToken("ghp_super_secret_token")
+    repo.setThemeMode(ThemeMode.LIGHT)
+    repo.setStartTab(StartTab.EXPLORE)
+    repo.setCodeFontScale(CodeFontScale.LARGE)
+    repo.setCodeWordWrap(true)
+    repo.setInboxDefaultAll(true)
+    repo.addRecentRepo("android/nowinandroid")
+
+    val bookmarks = listOf(
+      BookmarkEntity(
+        id = 101L,
+        name = "nowinandroid",
+        fullName = "android/nowinandroid",
+        description = "Android reference app",
+        htmlUrl = "https://github.com/android/nowinandroid",
+        stargazersCount = 15000,
+        forksCount = 2500,
+        language = "Kotlin",
+        ownerLogin = "android",
+        ownerAvatarUrl = null
+      )
+    )
+    val json = repo.exportConfigJson(bookmarks)
+    assertFalse(json.contains("ghp_super_secret_token"))
+
+    repo.setThemeMode(ThemeMode.DARK)
+    repo.setStartTab(StartTab.HOME)
+    repo.setCodeWordWrap(false)
+    repo.clearRecentRepos()
+
+    val imported = repo.importConfigJson(json)
+    assertEquals(ThemeMode.LIGHT, repo.themeMode.value)
+    assertEquals(StartTab.EXPLORE, repo.startTab.value)
+    assertEquals(CodeFontScale.LARGE, repo.codeFontScale.value)
+    assertTrue(repo.codeWordWrap.value)
+    assertTrue(repo.inboxDefaultAll.value)
+    assertEquals(listOf("android/nowinandroid"), repo.recentRepos.value)
+    assertEquals(1, imported.bookmarks.size)
+    assertEquals("android/nowinandroid", imported.bookmarks.first().fullName)
+  }
+
+  @Test
+  fun `offline bookmarks repository saves loads tracks and clears root contents`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val offlineRepo = BookmarksOfflineRepository(context)
+    offlineRepo.clear()
+
+    val items = listOf(
+      GitHubContentItem(name = "app", path = "app", type = "dir"),
+      GitHubContentItem(name = "README.md", path = "README.md", type = "file", size = 1234L)
+    )
+    offlineRepo.saveRootContents("google", "dagger", items)
+    assertTrue(offlineRepo.isSynced("google", "dagger"))
+
+    val loaded = offlineRepo.loadRootContents("google", "dagger")
+    assertEquals(2, loaded?.size)
+    assertEquals("README.md", loaded?.get(1)?.name)
+
+    val (count, bytes) = offlineRepo.stats()
+    assertEquals(1, count)
+    assertTrue(bytes > 0L)
+
+    assertEquals(1, offlineRepo.clear())
+    assertFalse(offlineRepo.isSynced("google", "dagger"))
+  }
+
+  @Test
+  fun `dynamic app shortcuts sync safely`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    AppShortcutsManager.syncDynamicShortcuts(context, listOf("JetBrains/kotlin", "square/okhttp"))
   }
 }

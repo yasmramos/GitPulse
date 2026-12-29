@@ -146,4 +146,14 @@
     <string name="download_artifact">Descargar ZIP</string>
     <string name="file_history">Historial del archivo</string>
     <string name="copy_permalink">Copiar enlace</string>
+    <string name="file_blame">Autoría (Blame)</string>
+    <string name="sync_offline">Sincronizar offline</string>
+    <string name="export_backup">Exportar JSON</string>
+    <string name="import_backup">Importar JSON</string>
+    <string name="org_members">Miembros públicos</string>
+    <string name="org_projects">Proyectos de la organización</string>
+    <string name="shortcut_explore">Explorar código</string>
+    <string name="shortcut_inbox">Buzón de alertas</string>
+    <string name="shortcut_saved">Repos guardados</string>
+    <string name="widget_description">Muestra tus notificaciones sin leer y accesos rápidos a GitPulse.</string>
 </resources>

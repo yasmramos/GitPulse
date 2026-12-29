@@ -34,6 +34,8 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.VpnKey
@@ -76,6 +78,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.local.BookmarkEntity
+import com.example.data.local.BookmarksOfflineRepository
 import com.example.data.local.CodeFontScale
 import com.example.data.local.ReadmeCache
 import com.example.data.local.SettingsRepository
@@ -93,10 +97,13 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
   apiService: GitHubApiService,
   settingsRepository: SettingsRepository,
+  bookmarks: List<BookmarkEntity> = emptyList(),
+  onRestoreBookmarks: (List<BookmarkEntity>) -> Unit = {},
   onUserClick: (String) -> Unit
 ) {
   val context = LocalContext.current
   val readmeCache = remember(context) { ReadmeCache(context) }
+  val offlineRepo = remember(context) { BookmarksOfflineRepository(context) }
 
   val savedToken by settingsRepository.token.collectAsStateWithLifecycle()
   val savedAccounts by settingsRepository.savedAccounts.collectAsStateWithLifecycle()
@@ -120,12 +127,52 @@ fun SettingsScreen(
   var isError by remember { mutableStateOf(false) }
 
   var cacheStats by remember { mutableStateOf(readmeCache.stats()) }
+  var offlineStats by remember { mutableStateOf(offlineRepo.stats()) }
   var showEditProfileDialog by remember { mutableStateOf(false) }
   var showEmailsDialog by remember { mutableStateOf(false) }
   var showSshGpgDialog by remember { mutableStateOf(false) }
   var showBlockedUsersDialog by remember { mutableStateOf(false) }
 
   val coroutineScope = rememberCoroutineScope()
+
+  val exportBackupLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.CreateDocument("application/json")
+  ) { uri ->
+    if (uri != null) {
+      try {
+        val json = settingsRepository.exportConfigJson(bookmarks)
+        context.contentResolver.openOutputStream(uri)?.use { out ->
+          out.write(json.toByteArray(Charsets.UTF_8))
+        }
+        Toast.makeText(context, "Respaldo exportado (${bookmarks.size} guardados)", Toast.LENGTH_SHORT).show()
+      } catch (e: Exception) {
+        Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+      }
+    }
+  }
+
+  val importBackupLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument()
+  ) { uri ->
+    if (uri != null) {
+      try {
+        val raw = context.contentResolver.openInputStream(uri)?.use {
+          it.bufferedReader(Charsets.UTF_8).readText()
+        }.orEmpty()
+        val result = settingsRepository.importConfigJson(raw)
+        if (result.bookmarks.isNotEmpty()) {
+          onRestoreBookmarks(result.bookmarks)
+        }
+        Toast.makeText(
+          context,
+          "Importados ${result.appliedSettingsCount} ajustes y ${result.bookmarks.size} guardados",
+          Toast.LENGTH_LONG
+        ).show()
+      } catch (_: Exception) {
+        Toast.makeText(context, "El archivo JSON no es un respaldo válido de GitPulse", Toast.LENGTH_SHORT).show()
+      }
+    }
+  }
 
   val notificationPermissionLauncher = rememberLauncherForActivityResult(
     ActivityResultContracts.RequestPermission()
@@ -723,7 +770,7 @@ fun SettingsScreen(
             )
           }
           Text(
-            text = "READMEs en caché offline: ${cacheStats.first} archivos (${GitHubFormatters.formatBytes(cacheStats.second)})\nHistorial reciente: ${recentRepos.size} repos · ${recentSearches.size} búsquedas",
+            text = "READMEs en caché: ${cacheStats.first} archivos (${GitHubFormatters.formatBytes(cacheStats.second)})\nÁrboles offline de guardados: ${offlineStats.first} repos (${GitHubFormatters.formatBytes(offlineStats.second)})\nHistorial reciente: ${recentRepos.size} repos · ${recentSearches.size} búsquedas",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
           )
@@ -732,11 +779,12 @@ fun SettingsScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
           ) {
             OutlinedButton(
-              enabled = cacheStats.first > 0,
+              enabled = cacheStats.first > 0 || offlineStats.first > 0,
               onClick = {
-                val removed = readmeCache.clear()
+                val removed = readmeCache.clear() + offlineRepo.clear()
                 cacheStats = readmeCache.stats()
-                Toast.makeText(context, "$removed READMEs eliminados de caché", Toast.LENGTH_SHORT).show()
+                offlineStats = offlineRepo.stats()
+                Toast.makeText(context, "$removed archivos eliminados de caché", Toast.LENGTH_SHORT).show()
               },
               modifier = Modifier
                 .weight(1f)
@@ -758,6 +806,37 @@ fun SettingsScreen(
                 .testTag("clear_history_btn")
             ) {
               Text("Limpiar historial", maxLines = 1)
+            }
+          }
+          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+          Text(
+            text = "Respaldo portable (ajustes, historial y repos guardados sin exponer tokens)",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            OutlinedButton(
+              onClick = { exportBackupLauncher.launch("gitpulse-backup.json") },
+              modifier = Modifier
+                .weight(1f)
+                .testTag("export_backup_btn")
+            ) {
+              Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text(stringResource(R.string.export_backup), maxLines = 1)
+            }
+            OutlinedButton(
+              onClick = { importBackupLauncher.launch(arrayOf("application/json", "text/plain")) },
+              modifier = Modifier
+                .weight(1f)
+                .testTag("import_backup_btn")
+            ) {
+              Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text(stringResource(R.string.import_backup), maxLines = 1)
             }
           }
         }

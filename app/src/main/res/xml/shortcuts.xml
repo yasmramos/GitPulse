@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="shortcut_explore"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_explore"
+        android:shortcutLongLabel="@string/shortcut_explore">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="gitpulse://nav/explore"
+            android:targetPackage="com.aistudio.gitpulse.xyzabc"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="shortcut_inbox"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_inbox"
+        android:shortcutLongLabel="@string/shortcut_inbox">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="gitpulse://nav/inbox"
+            android:targetPackage="com.aistudio.gitpulse.xyzabc"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="shortcut_saved"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_saved"
+        android:shortcutLongLabel="@string/shortcut_saved">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="gitpulse://nav/bookmarks"
+            android:targetPackage="com.aistudio.gitpulse.xyzabc"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+</shortcuts>

@@ -608,6 +608,7 @@ fun HomeScreen(
   if (showProjectsSheet) {
     MyWorkProjectsSheet(
       apiService = apiService,
+      onOpenRepo = onRepoClick,
       onDismiss = { showProjectsSheet = false }
     )
   }

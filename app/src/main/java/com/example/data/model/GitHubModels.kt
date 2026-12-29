@@ -26,7 +26,8 @@ data class GitHubUser(
   @Json(name = "public_gists") val publicGists: Int? = null,
   @Json(name = "followers") val followers: Int? = null,
   @Json(name = "following") val following: Int? = null,
-  @Json(name = "created_at") val createdAt: String? = null
+  @Json(name = "created_at") val createdAt: String? = null,
+  @Json(name = "type") val type: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -548,7 +549,8 @@ data class GraphQLDiscussionCategoriesConnection(
 data class GraphQLRepoNode(
   @Json(name = "id") val id: String? = null,
   @Json(name = "discussion") val discussion: GraphQLDiscussionDetail? = null,
-  @Json(name = "discussionCategories") val discussionCategories: GraphQLDiscussionCategoriesConnection? = null
+  @Json(name = "discussionCategories") val discussionCategories: GraphQLDiscussionCategoriesConnection? = null,
+  @Json(name = "ref") val ref: GraphQLGitRef? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -567,8 +569,11 @@ data class GraphQLData(
   @Json(name = "search") val search: GraphQLDiscussionSearch? = null,
   @Json(name = "user") val user: GraphQLUserNode? = null,
   @Json(name = "repository") val repository: GraphQLRepoNode? = null,
+  @Json(name = "organization") val organization: GraphQLOrgNode? = null,
+  @Json(name = "node") val node: GraphQLProjectNode? = null,
   @Json(name = "addDiscussionComment") val addDiscussionComment: AddDiscussionCommentPayload? = null,
-  @Json(name = "createDiscussion") val createDiscussion: CreateDiscussionPayload? = null
+  @Json(name = "createDiscussion") val createDiscussion: CreateDiscussionPayload? = null,
+  @Json(name = "updateProjectV2ItemFieldValue") val updateProjectV2ItemFieldValue: UpdateProjectFieldPayload? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -1004,4 +1009,112 @@ data class GitHubArtifactsResponse(
   @Json(name = "total_count") val totalCount: Int = 0,
   @Json(name = "artifacts") val artifacts: List<GitHubActionArtifact> = emptyList()
 )
+
+// GraphQL Git Blame
+@JsonClass(generateAdapter = true)
+data class GraphQLBlameAuthor(
+  @Json(name = "name") val name: String? = null,
+  @Json(name = "user") val user: GraphQLAuthorRef? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GraphQLBlameCommit(
+  @Json(name = "abbreviatedOid") val abbreviatedOid: String = "",
+  @Json(name = "messageHeadline") val messageHeadline: String = "",
+  @Json(name = "committedDate") val committedDate: String? = null,
+  @Json(name = "author") val author: GraphQLBlameAuthor? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GraphQLBlameRange(
+  @Json(name = "startingLine") val startingLine: Int = 1,
+  @Json(name = "endingLine") val endingLine: Int = 1,
+  @Json(name = "commit") val commit: GraphQLBlameCommit? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GraphQLBlame(
+  @Json(name = "ranges") val ranges: List<GraphQLBlameRange> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class GraphQLCommitTarget(
+  @Json(name = "blame") val blame: GraphQLBlame? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GraphQLGitRef(
+  @Json(name = "target") val target: GraphQLCommitTarget? = null
+)
+
+// GraphQL Projects v2 Board & Organization
+@JsonClass(generateAdapter = true)
+data class GraphQLOrgNode(
+  @Json(name = "projectsV2") val projectsV2: GraphQLProjectsConnection? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ProjectV2FieldOption(
+  @Json(name = "id") val id: String,
+  @Json(name = "name") val name: String
+)
+
+@JsonClass(generateAdapter = true)
+data class ProjectV2FieldNode(
+  @Json(name = "id") val id: String? = null,
+  @Json(name = "name") val name: String? = null,
+  @Json(name = "options") val options: List<ProjectV2FieldOption>? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ProjectV2FieldsConnection(
+  @Json(name = "nodes") val nodes: List<ProjectV2FieldNode?> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class ProjectV2StatusValue(
+  @Json(name = "name") val name: String? = null,
+  @Json(name = "optionId") val optionId: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ProjectV2ItemContent(
+  @Json(name = "number") val number: Int? = null,
+  @Json(name = "title") val title: String? = null,
+  @Json(name = "state") val state: String? = null,
+  @Json(name = "url") val url: String? = null,
+  @Json(name = "repository") val repository: GraphQLRepoRef? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ProjectV2ItemNode(
+  @Json(name = "id") val id: String,
+  @Json(name = "type") val type: String = "",
+  @Json(name = "content") val content: ProjectV2ItemContent? = null,
+  @Json(name = "fieldValueByName") val statusValue: ProjectV2StatusValue? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ProjectV2ItemsConnection(
+  @Json(name = "nodes") val nodes: List<ProjectV2ItemNode?> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class GraphQLProjectNode(
+  @Json(name = "id") val id: String? = null,
+  @Json(name = "title") val title: String? = null,
+  @Json(name = "fields") val fields: ProjectV2FieldsConnection? = null,
+  @Json(name = "items") val items: ProjectV2ItemsConnection? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class UpdateProjectFieldPayload(
+  @Json(name = "projectV2Item") val projectV2Item: ProjectV2ItemRef? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ProjectV2ItemRef(
+  @Json(name = "id") val id: String? = null
+)
+
 

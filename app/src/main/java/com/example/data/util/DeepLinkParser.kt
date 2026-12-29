@@ -2,6 +2,7 @@ package com.example.data.util
 
 import android.content.Intent
 import android.net.Uri
+import com.example.notifications.AppShortcutsManager
 import com.example.notifications.NotificationsScheduler
 
 object DeepLinkParser {
@@ -12,6 +13,10 @@ object DeepLinkParser {
 
   fun parseIntent(intent: Intent?): String? {
     if (intent == null) return null
+    val shortcutRoute = intent.getStringExtra(AppShortcutsManager.EXTRA_SHORTCUT_ROUTE)
+    if (!shortcutRoute.isNullOrBlank()) {
+      return shortcutRoute
+    }
     val notifOwner = intent.getStringExtra(NotificationsScheduler.EXTRA_REPO_OWNER)
     val notifRepo = intent.getStringExtra(NotificationsScheduler.EXTRA_REPO_NAME)
     if (!notifOwner.isNullOrBlank() && !notifRepo.isNullOrBlank()) {
@@ -28,7 +33,15 @@ object DeepLinkParser {
   }
 
   fun parseUri(data: Uri): String? {
+    val scheme = data.scheme?.lowercase()
     val host = data.host?.lowercase() ?: return null
+    if (scheme == "gitpulse" && host == "nav") {
+      val target = data.pathSegments.orEmpty().firstOrNull()?.lowercase()
+      return when (target) {
+        "home", "inbox", "explore", "bookmarks", "settings", "ai_hub" -> target
+        else -> null
+      }
+    }
     if (host != "github.com" && host != "www.github.com") return null
     val segments = data.pathSegments.orEmpty().filter { it.isNotBlank() }
     if (segments.isEmpty()) return null

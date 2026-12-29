@@ -93,6 +93,7 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.ai.AiRepository
 import com.example.data.ai.AiUiState
+import com.example.data.local.BookmarksOfflineRepository
 import com.example.data.local.ReadmeCache
 import com.example.data.local.SettingsRepository
 import com.example.data.model.GitHubBranch
@@ -229,6 +230,7 @@ fun RepoDetailScreen(
 
   val context = LocalContext.current
   val readmeCache = remember(context) { ReadmeCache(context) }
+  val offlineRepo = remember(context) { BookmarksOfflineRepository(context) }
   val scope = rememberCoroutineScope()
 
   fun loadRepository() {
@@ -382,8 +384,17 @@ fun RepoDetailScreen(
         }
         contents = raw.sortedWith(compareBy({ it.type != "dir" }, { it.name.lowercase() }))
         currentPath = path
+        if (path.isBlank() && isBookmarked) {
+          offlineRepo.saveRootContents(owner, repoName, contents)
+        }
       } catch (e: Exception) {
-        codeError = GitHubFormatters.errorMessageSpanish(e)
+        val cachedRoot = if (path.isBlank()) offlineRepo.loadRootContents(owner, repoName) else null
+        if (cachedRoot != null) {
+          contents = cachedRoot
+          currentPath = ""
+        } else {
+          codeError = GitHubFormatters.errorMessageSpanish(e)
+        }
       } finally {
         isCodeLoading = false
       }
@@ -1173,6 +1184,7 @@ fun RepoDetailScreen(
                 isLoading = isReleasesLoading,
                 error = releasesError,
                 repoFullName = "$owner/$repoName",
+                apiService = apiService,
                 aiRepository = aiRepository,
                 canCreateRelease = hasToken,
                 onCreateReleaseClick = { showCreateReleaseDialog = true },
