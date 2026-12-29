@@ -1071,6 +1071,7 @@ interface GitHubApiService {
       }
 
       val client = clientBuilder
+        .addInterceptor(RetryInterceptor())
         .addInterceptor(logging)
         .build()
 

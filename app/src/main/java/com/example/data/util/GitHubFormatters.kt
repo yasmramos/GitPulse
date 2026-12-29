@@ -2,11 +2,16 @@ package com.example.data.util
 
 import android.util.Base64
 import androidx.compose.ui.graphics.Color
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
+import okhttp3.Headers
+import retrofit2.HttpException
 
 object GitHubFormatters {
 
@@ -96,7 +101,54 @@ object GitHubFormatters {
     }
   }
 
-  fun errorMessageSpanish(throwable: Throwable): String {
+  fun errorMessageSpanish(throwable: Throwable): String = when (throwable) {
+    is HttpException -> httpErrorMessage(throwable)
+    is UnknownHostException -> "Sin conexión a internet. Comprueba tu red e inténtalo de nuevo."
+    is SocketTimeoutException -> "Tiempo de espera agotado al conectar con GitHub."
+    is IOException -> "No se pudo conectar con GitHub. Revisa tu conexión e inténtalo de nuevo."
+    else -> legacyErrorMessage(throwable)
+  }
+
+  private fun httpErrorMessage(error: HttpException): String {
+    val headers = error.response()?.headers()
+    return when (error.code()) {
+      401 -> "Token de GitHub inválido o caducado (401). Revísalo en Ajustes."
+      403 -> rateLimitMessage(headers)
+        ?: "GitHub rechazó la petición (403). Comprueba los permisos de tu token en Ajustes."
+      404 -> "No se encontró el recurso solicitado en GitHub (404)."
+      422 -> "GitHub no pudo procesar la petición (422). Revisa los datos enviados."
+      429 -> retryAfterMessage(headers)
+      500, 501, 502, 503, 504 ->
+        "GitHub no está disponible ahora mismo (${error.code()}). Inténtalo de nuevo en unos minutos."
+      else -> "Error de GitHub (${error.code()})."
+    }
+  }
+
+  private fun rateLimitMessage(headers: Headers?): String? {
+    val remaining = headers?.get("X-RateLimit-Remaining")?.toIntOrNull() ?: return null
+    if (remaining > 0) return null
+    val resetEpochSeconds = headers.get("X-RateLimit-Reset")?.toLongOrNull()
+    val minutes = resetEpochSeconds?.let { reset ->
+      ((reset * 1000 - System.currentTimeMillis()).coerceAtLeast(0) / 60_000L).toInt()
+    }
+    val wait = when {
+      minutes == null -> ""
+      minutes <= 0 -> " Se restablece en menos de un minuto."
+      else -> " Se restablece en ~$minutes min."
+    }
+    return "Límite de peticiones de GitHub alcanzado.$wait Configura un token en Ajustes para ampliar la cuota."
+  }
+
+  private fun retryAfterMessage(headers: Headers?): String {
+    val seconds = headers?.get("Retry-After")?.toLongOrNull()
+    return if (seconds != null) {
+      "Demasiadas peticiones a GitHub (429). Reintenta en ~$seconds s."
+    } else {
+      "Demasiadas peticiones a GitHub (429). Espera un momento e inténtalo de nuevo."
+    }
+  }
+
+  private fun legacyErrorMessage(throwable: Throwable): String {
     val msg = throwable.message.orEmpty()
     return when {
       "403" in msg -> "Límite de peticiones de GitHub alcanzado (403). Configura un token personal en Ajustes para ampliar la cuota."
