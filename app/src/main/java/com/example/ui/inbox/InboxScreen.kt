@@ -43,6 +43,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -89,6 +90,8 @@ import kotlinx.coroutines.launch
 enum class InboxSection { NOTIFICATIONS, TRENDING, MY_REPOS }
 
 @OptIn(ExperimentalMaterial3Api::class)
+private const val NOTIFICATIONS_PAGE_SIZE = 40
+
 @Composable
 fun InboxScreen(
   apiService: GitHubApiService,
@@ -112,6 +115,9 @@ fun InboxScreen(
 
   val snapshotCache = remember(context) { AppSnapshotCache.getInstance(context) }
   var notifications by remember { mutableStateOf<List<GitHubNotification>>(emptyList()) }
+  var notificationPage by remember { mutableStateOf(1) }
+  var hasMoreNotifications by remember { mutableStateOf(false) }
+  var isLoadingMoreNotifications by remember { mutableStateOf(false) }
   var trendingRepos by remember { mutableStateOf<List<GitHubRepo>>(emptyList()) }
   var myRepos by remember { mutableStateOf<List<GitHubRepo>>(emptyList()) }
   var events by remember { mutableStateOf<List<GitHubEvent>>(emptyList()) }
@@ -201,6 +207,8 @@ fun InboxScreen(
           InboxSection.NOTIFICATIONS -> {
             val freshNotifs = apiService.getNotifications(all = showAllNotifications)
             notifications = freshNotifs
+            notificationPage = 1
+            hasMoreNotifications = freshNotifs.size >= NOTIFICATIONS_PAGE_SIZE
             snapshotCache.saveList(notifKey, freshNotifs, GitHubNotification::class.java)
             try {
               val me = apiService.getAuthenticatedUser()
@@ -235,6 +243,35 @@ fun InboxScreen(
       } finally {
         isLoading = false
         isRefreshing = false
+      }
+    }
+  }
+
+  fun loadMoreNotifications() {
+    if (isLoadingMoreNotifications || !hasMoreNotifications) return
+    isLoadingMoreNotifications = true
+    val notifKey = "inbox:notifications:all=$showAllNotifications"
+    scope.launch {
+      try {
+        val nextPage = notificationPage + 1
+        val more = apiService.getNotifications(
+          all = showAllNotifications,
+          perPage = NOTIFICATIONS_PAGE_SIZE,
+          page = nextPage
+        )
+        if (more.isEmpty()) {
+          hasMoreNotifications = false
+        } else {
+          val known = notifications.mapTo(HashSet()) { it.id }
+          notifications = notifications + more.filterNot { it.id in known }
+          notificationPage = nextPage
+          hasMoreNotifications = more.size >= NOTIFICATIONS_PAGE_SIZE
+          snapshotCache.saveList(notifKey, notifications, GitHubNotification::class.java)
+        }
+      } catch (e: Exception) {
+        Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+      } finally {
+        isLoadingMoreNotifications = false
       }
     }
   }
@@ -525,6 +562,23 @@ fun InboxScreen(
                     }
                   }
                 )
+              }
+              if (hasMoreNotifications) {
+                item {
+                  Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    OutlinedButton(
+                      onClick = { loadMoreNotifications() },
+                      enabled = !isLoadingMoreNotifications,
+                      modifier = Modifier.testTag("load_more_notifications_btn")
+                    ) {
+                      if (isLoadingMoreNotifications) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                      } else {
+                        Text("Cargar más")
+                      }
+                    }
+                  }
+                }
               }
             }
 

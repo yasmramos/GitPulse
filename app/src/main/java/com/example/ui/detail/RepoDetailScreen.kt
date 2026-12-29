@@ -210,6 +210,9 @@ fun RepoDetailScreen(
   var repoLabels by remember { mutableStateOf<List<GitHubLabel>>(emptyList()) }
   var issues by remember { mutableStateOf<List<GitHubIssue>>(emptyList()) }
   var isIssuesLoading by remember { mutableStateOf(false) }
+  var isLoadingMoreIssues by remember { mutableStateOf(false) }
+  var issuePage by remember { mutableStateOf(1) }
+  var hasMoreIssues by remember { mutableStateOf(false) }
   var issuesError by remember { mutableStateOf<String?>(null) }
   var selectedIssue by remember { mutableStateOf<GitHubIssue?>(null) }
   var showCreateIssueDialog by remember { mutableStateOf(false) }
@@ -556,6 +559,8 @@ fun RepoDetailScreen(
         val fresh = apiService.getIssues(owner, repoName, state = state, perPage = 50)
         issues = fresh
         issueState = state
+        issuePage = 1
+        hasMoreIssues = fresh.size >= 50
         snapshotCache.saveList(cacheKey, fresh, GitHubIssue::class.java)
         if (repoLabels.isEmpty()) {
           try {
@@ -566,6 +571,34 @@ fun RepoDetailScreen(
         if (cached == null) issuesError = GitHubFormatters.errorMessageSpanish(e)
       } finally {
         isIssuesLoading = false
+      }
+    }
+  }
+
+  fun loadMoreIssues() {
+    if (isLoadingMoreIssues || !hasMoreIssues) return
+    isLoadingMoreIssues = true
+    scope.launch {
+      try {
+        val nextPage = issuePage + 1
+        val more = apiService.getIssues(owner, repoName, state = issueState, perPage = 50, page = nextPage)
+        if (more.isEmpty()) {
+          hasMoreIssues = false
+        } else {
+          val known = issues.mapTo(HashSet()) { it.id }
+          issues = issues + more.filterNot { it.id in known }
+          issuePage = nextPage
+          hasMoreIssues = more.size >= 50
+          snapshotCache.saveList(
+            "issues:${owner.lowercase()}/${repoName.lowercase()}:$issueState",
+            issues,
+            GitHubIssue::class.java
+          )
+        }
+      } catch (e: Exception) {
+        Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+      } finally {
+        isLoadingMoreIssues = false
       }
     }
   }
@@ -1326,6 +1359,23 @@ fun RepoDetailScreen(
                     ) {
                       items(filteredIssues, key = { it.id }) { issue ->
                         IssueRowCard(issue = issue, onClick = { selectedIssue = issue })
+                      }
+                      if (hasMoreIssues) {
+                        item {
+                          Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            OutlinedButton(
+                              onClick = { loadMoreIssues() },
+                              enabled = !isLoadingMoreIssues,
+                              modifier = Modifier.testTag("load_more_issues_btn")
+                            ) {
+                              if (isLoadingMoreIssues) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                              } else {
+                                Text("Cargar más")
+                              }
+                            }
+                          }
+                        }
                       }
                       item { Spacer(modifier = Modifier.height(72.dp)) }
                     }
