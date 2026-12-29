@@ -42,8 +42,12 @@ import com.example.ui.components.MdTableAlign
 import com.example.ui.components.buildInlineMarkdown
 import com.example.ui.theme.GitPulseTheme
 import androidx.compose.ui.graphics.Color
+import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
+import com.google.firebase.ai.ai
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -426,5 +430,18 @@ class GitPulseUnitAndRobolectricTest {
     composeTestRule.onNodeWithText("GitPulse README").assertIsDisplayed()
     composeTestRule.onNodeWithText("Configurado").assertIsDisplayed()
     composeTestRule.onNodeWithText("Nativo").assertIsDisplayed()
+  }
+
+  @Test
+  fun `firebase app and app check initialize with google services config`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    configureAppCheck(context, Intent())
+    val apps = FirebaseApp.getApps(context)
+    assertTrue(apps.isNotEmpty())
+    val defaultApp = FirebaseApp.getInstance()
+    assertEquals("gen-lang-client-0741758164", defaultApp.options.projectId)
+    assertEquals("1:217496500411:android:f536012642aed0b4fe519e", defaultApp.options.applicationId)
+    val model = Firebase.ai.generativeModel("gemini-4-hydrogen")
+    assertNotNull(model)
   }
 }

@@ -179,11 +179,18 @@ class FirebaseAiRepository : AiRepository {
   }
 
   private fun readableErrorMessage(e: Exception, fallback: String): String {
-    if (e is UnknownException) {
-      val causeMsg = e.cause?.localizedMessage?.trim()
-      if (!causeMsg.isNullOrEmpty()) return causeMsg
+    val raw = if (e is UnknownException) {
+      e.cause?.localizedMessage?.trim().takeUnless { it.isNullOrEmpty() } ?: e.localizedMessage
+    } else {
+      e.localizedMessage
     }
-    return e.localizedMessage?.takeIf { it.isNotBlank() } ?: fallback
+    if (raw != null && (raw.contains("Default FirebaseApp is not initialized", ignoreCase = true) ||
+        raw.contains("FirebaseApp.initializeApp", ignoreCase = true))
+    ) {
+      return "Firebase no está inicializado en este APK (falta app/google-services.json en la compilación). " +
+        "Configura el secret GOOGLE_SERVICES_JSON en GitHub Actions o incluye app/google-services.json y vuelve a compilar."
+    }
+    return raw?.takeIf { it.isNotBlank() } ?: fallback
   }
 
   private suspend fun <T> runWithFallback(
