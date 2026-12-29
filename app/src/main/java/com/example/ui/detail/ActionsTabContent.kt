@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
@@ -68,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.ai.AiRepository
 import com.example.data.ai.AiUiState
+import com.example.data.model.GitHubBranch
 import com.example.data.model.GitHubWorkflowJob
 import com.example.data.model.GitHubWorkflowRun
 import com.example.data.remote.GitHubApiService
@@ -93,6 +95,8 @@ fun ActionsTabContent(
   owner: String,
   repoName: String,
   runs: List<GitHubWorkflowRun>,
+  branches: List<GitHubBranch> = emptyList(),
+  defaultBranch: String = "main",
   isLoading: Boolean,
   error: String?,
   hasToken: Boolean,
@@ -100,8 +104,10 @@ fun ActionsTabContent(
   aiRepository: AiRepository,
   onRetry: () -> Unit
 ) {
+  val context = LocalContext.current
   var selectedFilter by remember { mutableStateOf(ActionsFilter.ALL) }
   var selectedRun by remember { mutableStateOf<GitHubWorkflowRun?>(null) }
+  var showDispatchDialog by remember { mutableStateOf(false) }
 
   val filtered = remember(runs, selectedFilter) {
     when (selectedFilter) {
@@ -118,7 +124,8 @@ fun ActionsTabContent(
         .fillMaxWidth()
         .horizontalScroll(rememberScrollState())
         .padding(horizontal = 16.dp, vertical = 8.dp),
-      horizontalArrangement = Arrangement.spacedBy(8.dp)
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically
     ) {
       ActionsFilter.entries.forEach { filter ->
         FilterChip(
@@ -127,6 +134,16 @@ fun ActionsTabContent(
           label = { Text(filter.label) },
           modifier = Modifier.testTag("actions_filter_${filter.name.lowercase()}")
         )
+      }
+      if (hasToken && branches.isNotEmpty()) {
+        OutlinedButton(
+          onClick = { showDispatchDialog = true },
+          modifier = Modifier.testTag("open_dispatch_workflow_btn")
+        ) {
+          Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(modifier = Modifier.width(4.dp))
+          Text(stringResource(R.string.dispatch_workflow), style = MaterialTheme.typography.labelSmall)
+        }
       }
     }
 
@@ -228,6 +245,21 @@ fun ActionsTabContent(
       hasToken = hasToken,
       onRerunTriggered = { onRetry() },
       onDismiss = { selectedRun = null }
+    )
+  }
+
+  if (showDispatchDialog) {
+    DispatchWorkflowDialog(
+      owner = owner,
+      repoName = repoName,
+      branches = branches,
+      defaultBranch = defaultBranch,
+      apiService = apiService,
+      onDispatched = { name ->
+        Toast.makeText(context, "Workflow \"$name\" lanzado", Toast.LENGTH_SHORT).show()
+        onRetry()
+      },
+      onDismiss = { showDispatchDialog = false }
     )
   }
 }

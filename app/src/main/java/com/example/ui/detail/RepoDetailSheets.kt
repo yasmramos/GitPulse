@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Label
@@ -91,6 +92,7 @@ import com.example.data.ai.AiRepository
 import com.example.data.ai.AiUiState
 import com.example.data.model.CreateCommentRequest
 import com.example.data.model.CreateIssueRequest
+import com.example.data.model.CreateReactionRequest
 import com.example.data.model.DeleteFileRequest
 import com.example.data.model.GitHubBranch
 import com.example.data.model.GitHubContentItem
@@ -973,6 +975,26 @@ fun IssueDetailSheet(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 MarkdownView(content = c.body)
+                if (hasToken) {
+                  CommentActionsRow(
+                    owner = owner,
+                    repoName = repoName,
+                    commentId = c.id,
+                    apiService = apiService,
+                    onQuote = {
+                      val quoted = c.body.lines().firstOrNull()?.take(180).orEmpty()
+                      if (quoted.isNotBlank()) {
+                        newComment = buildString {
+                          if (newComment.isNotBlank()) {
+                            append(newComment.trimEnd())
+                            append("\n\n")
+                          }
+                          append("> $quoted\n")
+                        }
+                      }
+                    }
+                  )
+                }
               }
             }
           }
@@ -1191,3 +1213,70 @@ fun CreateIssueDialog(
     }
   )
 }
+
+@Composable
+internal fun CommentActionsRow(
+  owner: String,
+  repoName: String,
+  commentId: Long,
+  apiService: GitHubApiService,
+  onQuote: () -> Unit
+) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val quickReactions = remember {
+    listOf(
+      "+1" to "👍",
+      "heart" to "❤️",
+      "rocket" to "🚀"
+    )
+  }
+  var reactingKey by remember(commentId) { mutableStateOf<String?>(null) }
+
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(top = 6.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(4.dp)
+  ) {
+    quickReactions.forEach { (key, emoji) ->
+      Surface(
+        onClick = {
+          if (reactingKey != null) return@Surface
+          reactingKey = key
+          scope.launch {
+            try {
+              apiService.addCommentReaction(owner, repoName, commentId, CreateReactionRequest(key))
+              Toast.makeText(context, "Reacción $emoji enviada", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+              Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+            } finally {
+              reactingKey = null
+            }
+          }
+        },
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+      ) {
+        Text(
+          text = emoji,
+          style = MaterialTheme.typography.labelSmall,
+          modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+      }
+    }
+    Spacer(modifier = Modifier.weight(1f))
+    TextButton(
+      onClick = onQuote,
+      contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+      modifier = Modifier.testTag("quote_comment_btn_$commentId")
+    ) {
+      Icon(Icons.Default.FormatQuote, contentDescription = null, modifier = Modifier.size(15.dp))
+      Spacer(modifier = Modifier.width(4.dp))
+      Text("Citar", style = MaterialTheme.typography.labelSmall)
+    }
+  }
+}
+

@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.BookmarkBorder
@@ -212,6 +213,8 @@ fun RepoDetailScreen(
   var releases by remember { mutableStateOf<List<GitHubRelease>>(emptyList()) }
   var isReleasesLoading by remember { mutableStateOf(false) }
   var releasesError by remember { mutableStateOf<String?>(null) }
+  var showCreateReleaseDialog by remember { mutableStateOf(false) }
+  var showRepoSettingsDialog by remember { mutableStateOf(false) }
 
   val context = LocalContext.current
   val readmeCache = remember(context) { ReadmeCache(context) }
@@ -554,6 +557,14 @@ fun RepoDetailScreen(
               }
             ) {
               Icon(Icons.Default.Share, contentDescription = stringResource(R.string.share))
+            }
+            if (hasToken) {
+              IconButton(
+                onClick = { showRepoSettingsDialog = true },
+                modifier = Modifier.testTag("repo_settings_btn")
+              ) {
+                Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.repo_settings))
+              }
             }
             IconButton(
               onClick = {
@@ -1127,6 +1138,8 @@ fun RepoDetailScreen(
                 hasToken = hasToken,
                 apiService = apiService,
                 aiRepository = aiRepository,
+                branches = branches,
+                defaultBranch = selectedBranch,
                 onRetry = { loadWorkflowRuns() }
               )
 
@@ -1136,6 +1149,8 @@ fun RepoDetailScreen(
                 error = releasesError,
                 repoFullName = "$owner/$repoName",
                 aiRepository = aiRepository,
+                canCreateRelease = hasToken,
+                onCreateReleaseClick = { showCreateReleaseDialog = true },
                 onRetry = { loadReleases() }
               )
 
@@ -1421,6 +1436,33 @@ fun RepoDetailScreen(
         loadContents(currentPath)
       },
       onDismiss = { showCreateFileDialog = false }
+    )
+  }
+
+  if (showCreateReleaseDialog) {
+    CreateReleaseDialog(
+      owner = owner,
+      repoName = repoName,
+      apiService = apiService,
+      aiRepository = aiRepository,
+      onCreated = { created ->
+        releases = listOf(created) + releases
+        Toast.makeText(context, "Release ${created.tagName} publicada", Toast.LENGTH_SHORT).show()
+      },
+      onDismiss = { showCreateReleaseDialog = false }
+    )
+  }
+
+  val currentRepoForSettings = repo
+  if (showRepoSettingsDialog && currentRepoForSettings != null) {
+    RepoSettingsDialog(
+      repo = currentRepoForSettings,
+      apiService = apiService,
+      onUpdated = { updated ->
+        repo = updated
+        Toast.makeText(context, "Ajustes del repositorio guardados", Toast.LENGTH_SHORT).show()
+      },
+      onDismiss = { showRepoSettingsDialog = false }
     )
   }
 }

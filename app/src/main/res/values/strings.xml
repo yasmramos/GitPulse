@@ -109,4 +109,10 @@
     <string name="summarize_release_ai">Resumir con IA</string>
     <string name="edit_assignees_milestone">Asignados y milestone</string>
     <string name="request_reviewers">Revisores</string>
+    <string name="dispatch_workflow">Ejecutar workflow</string>
+    <string name="new_release">Nueva release</string>
+    <string name="repo_settings">Ajustes del repo</string>
+    <string name="edit_gist">Editar Gist</string>
+    <string name="delete_gist">Eliminar Gist</string>
+    <string name="explore_filters">Filtros</string>
 </resources>

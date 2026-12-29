@@ -38,6 +38,8 @@ import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -56,6 +58,7 @@ import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -80,12 +83,14 @@ import com.example.R
 import com.example.data.ai.AiRepository
 import com.example.data.ai.AiUiState
 import com.example.data.model.CreateCommentRequest
+import com.example.data.model.CreatePullReviewCommentRequest
 import com.example.data.model.GitHubCheckRun
 import com.example.data.model.GitHubIssue
 import com.example.data.model.GitHubIssueComment
 import com.example.data.model.GitHubLabel
 import com.example.data.model.GitHubPullRequestDetail
 import com.example.data.model.GitHubPullRequestFile
+import com.example.data.model.GitHubPullReviewComment
 import com.example.data.model.UpdateIssueRequest
 import com.example.data.remote.GitHubApiService
 import com.example.data.util.GitHubFormatters
@@ -121,6 +126,7 @@ fun PullRequestDetailSheet(
   var prFiles by remember(issue.id) { mutableStateOf<List<GitHubPullRequestFile>>(emptyList()) }
   var checkRuns by remember(issue.id) { mutableStateOf<List<GitHubCheckRun>>(emptyList()) }
   var comments by remember(issue.id) { mutableStateOf<List<GitHubIssueComment>>(emptyList()) }
+  var reviewComments by remember(issue.id) { mutableStateOf<List<GitHubPullReviewComment>>(emptyList()) }
   var currentState by remember(issue.id) { mutableStateOf(issue.state) }
   var currentLabels by remember(issue.id) { mutableStateOf(issue.labels) }
   var currentAssignees by remember(issue.id) { mutableStateOf(issue.assignees) }
@@ -139,6 +145,9 @@ fun PullRequestDetailSheet(
   var showLabelsDialog by remember { mutableStateOf(false) }
   var showMetaDialog by remember { mutableStateOf(false) }
   var showReviewersDialog by remember { mutableStateOf(false) }
+  var inlineDraftTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
+  var inlineDraftText by remember { mutableStateOf("") }
+  var isSendingInlineComment by remember { mutableStateOf(false) }
 
   LaunchedEffect(issue.id) {
     isLoading = true
@@ -152,6 +161,9 @@ fun PullRequestDetailSheet(
       } catch (_: Exception) { }
       try {
         comments = apiService.getIssueComments(owner, repoName, issue.number)
+      } catch (_: Exception) { }
+      try {
+        reviewComments = apiService.getPullReviewComments(owner, repoName, issue.number)
       } catch (_: Exception) { }
 
       isChecksLoading = true
@@ -536,6 +548,26 @@ fun PullRequestDetailSheet(
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     MarkdownView(content = c.body)
+                    if (hasToken) {
+                      CommentActionsRow(
+                        owner = owner,
+                        repoName = repoName,
+                        commentId = c.id,
+                        apiService = apiService,
+                        onQuote = {
+                          val quoted = c.body.lines().firstOrNull()?.take(180).orEmpty()
+                          if (quoted.isNotBlank()) {
+                            newComment = buildString {
+                              if (newComment.isNotBlank()) {
+                                append(newComment.trimEnd())
+                                append("\n\n")
+                              }
+                              append("> $quoted\n")
+                            }
+                          }
+                        }
+                      )
+                    }
                   }
                 }
               }
@@ -595,7 +627,14 @@ fun PullRequestDetailSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
               ) {
                 items(prFiles, key = { it.filename }) { file ->
-                  DiffFileCard(file = file)
+                  DiffFileCard(
+                    file = file,
+                    reviewComments = reviewComments.filter { it.path == file.filename },
+                    onLineClick = if (hasToken && prDetail?.head?.sha != null) { line ->
+                      inlineDraftTarget = file.filename to line
+                      inlineDraftText = ""
+                    } else null
+                  )
                 }
               }
             }
@@ -737,6 +776,81 @@ fun PullRequestDetailSheet(
       onDismiss = { showReviewersDialog = false }
     )
   }
+
+  val draftTarget = inlineDraftTarget
+  val headSha = prDetail?.head?.sha
+  if (draftTarget != null && headSha != null) {
+    val (targetPath, targetLine) = draftTarget
+    AlertDialog(
+      onDismissRequest = { if (!isSendingInlineComment) inlineDraftTarget = null },
+      title = { Text("Comentar línea $targetLine") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = targetPath,
+            fontFamily = JetBrainsMonoFontFamily,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary
+          )
+          OutlinedTextField(
+            value = inlineDraftText,
+            onValueChange = { inlineDraftText = it },
+            placeholder = { Text("Escribe tu comentario de revisión…") },
+            minLines = 3,
+            maxLines = 6,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("inline_review_comment_input")
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            val body = inlineDraftText.trim()
+            if (body.isEmpty() || isSendingInlineComment) return@Button
+            isSendingInlineComment = true
+            scope.launch {
+              try {
+                val created = apiService.createPullReviewComment(
+                  owner = owner,
+                  repo = repoName,
+                  pullNumber = issue.number,
+                  request = CreatePullReviewCommentRequest(
+                    body = body,
+                    commitId = headSha,
+                    path = targetPath,
+                    line = targetLine,
+                    side = "RIGHT"
+                  )
+                )
+                reviewComments = reviewComments + created
+                inlineDraftTarget = null
+                inlineDraftText = ""
+                Toast.makeText(context, "Comentario inline publicado", Toast.LENGTH_SHORT).show()
+              } catch (e: Exception) {
+                Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+              } finally {
+                isSendingInlineComment = false
+              }
+            }
+          },
+          enabled = !isSendingInlineComment && inlineDraftText.isNotBlank(),
+          modifier = Modifier.testTag("submit_inline_comment_btn")
+        ) {
+          Text(if (isSendingInlineComment) "Enviando…" else "Publicar")
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { inlineDraftTarget = null },
+          enabled = !isSendingInlineComment
+        ) {
+          Text("Cancelar")
+        }
+      }
+    )
+  }
 }
 
 @Composable
@@ -752,8 +866,15 @@ private fun LinearAiNotice(text: String) {
 }
 
 @Composable
-internal fun DiffFileCard(file: GitHubPullRequestFile) {
-  var expanded by remember(file.filename) { mutableStateOf(file.patch != null && file.changes <= 120) }
+internal fun DiffFileCard(
+  file: GitHubPullRequestFile,
+  reviewComments: List<GitHubPullReviewComment> = emptyList(),
+  onLineClick: ((Int) -> Unit)? = null
+) {
+  var expanded by remember(file.filename) {
+    mutableStateOf((file.patch != null && file.changes <= 120) || reviewComments.isNotEmpty())
+  }
+  val hunkRegex = remember { Regex("""@@ -\d+(?:,\d+)? \+(\d+)""") }
   val statusColor = when (file.status) {
     "added" -> GithubGreenLight
     "removed" -> GithubRed
@@ -793,6 +914,14 @@ internal fun DiffFileCard(file: GitHubPullRequestFile) {
             if (file.deletions > 0) {
               Text("-${file.deletions}", fontFamily = JetBrainsMonoFontFamily, style = MaterialTheme.typography.labelSmall, color = GithubRed)
             }
+            if (reviewComments.isNotEmpty()) {
+              Text(
+                text = "${reviewComments.size} coment.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold
+              )
+            }
           }
         }
         Icon(
@@ -812,6 +941,14 @@ internal fun DiffFileCard(file: GitHubPullRequestFile) {
             modifier = Modifier.padding(12.dp)
           )
         } else {
+          if (onLineClick != null) {
+            Text(
+              text = "Toca una línea añadida o de contexto para añadir un comentario inline.",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+          }
           Column(
             modifier = Modifier
               .fillMaxWidth()
@@ -819,29 +956,98 @@ internal fun DiffFileCard(file: GitHubPullRequestFile) {
               .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
               .padding(vertical = 6.dp)
           ) {
+            var rightLine = 0
             file.patch.lines().take(250).forEach { line ->
+              val isAdded = line.startsWith("+") && !line.startsWith("+++")
+              val isRemoved = line.startsWith("-") && !line.startsWith("---")
+              val isHunk = line.startsWith("@@")
+              val isFileHeader = line.startsWith("+++") || line.startsWith("---")
+              var clickableLine: Int? = null
+              if (isHunk) {
+                hunkRegex.find(line)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
+                  rightLine = it
+                }
+              } else if (!isFileHeader && (isAdded || !isRemoved)) {
+                clickableLine = rightLine
+                rightLine += 1
+              }
               val bgColor = when {
-                line.startsWith("+") && !line.startsWith("+++") -> GithubGreenLight.copy(alpha = 0.16f)
-                line.startsWith("-") && !line.startsWith("---") -> GithubRed.copy(alpha = 0.16f)
-                line.startsWith("@@") -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                isAdded -> GithubGreenLight.copy(alpha = 0.16f)
+                isRemoved -> GithubRed.copy(alpha = 0.16f)
+                isHunk -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
                 else -> Color.Transparent
               }
               val textColor = when {
-                line.startsWith("+") && !line.startsWith("+++") -> GithubGreenLight
-                line.startsWith("-") && !line.startsWith("---") -> GithubRed
-                line.startsWith("@@") -> MaterialTheme.colorScheme.primary
+                isAdded -> GithubGreenLight
+                isRemoved -> GithubRed
+                isHunk -> MaterialTheme.colorScheme.primary
                 else -> MaterialTheme.colorScheme.onSurface
               }
+              val displayText = if (onLineClick != null && clickableLine != null && clickableLine > 0) {
+                "${clickableLine.toString().padStart(4)} $line"
+              } else {
+                line
+              }
+              val lineMod = Modifier
+                .fillMaxWidth()
+                .background(bgColor)
+                .let { mod ->
+                  if (onLineClick != null && clickableLine != null && clickableLine > 0) {
+                    mod.clickable { onLineClick(clickableLine) }
+                  } else {
+                    mod
+                  }
+                }
+                .padding(horizontal = 10.dp, vertical = if (onLineClick != null) 3.dp else 1.dp)
               Text(
-                text = line,
+                text = displayText,
                 fontFamily = JetBrainsMonoFontFamily,
                 style = MaterialTheme.typography.labelSmall,
                 color = textColor,
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .background(bgColor)
-                  .padding(horizontal = 10.dp, vertical = 1.dp)
+                modifier = lineMod
               )
+            }
+          }
+        }
+
+        if (reviewComments.isNotEmpty()) {
+          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            Text(
+              text = "Comentarios de revisión (${reviewComments.size})",
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.primary
+            )
+            reviewComments.forEach { rc ->
+              Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+              ) {
+                Column(modifier = Modifier.padding(10.dp)) {
+                  val lineNum = rc.line ?: rc.originalLine
+                  val rel = GitHubFormatters.formatRelativeTime(rc.createdAt)
+                  Text(
+                    text = buildString {
+                      append("@${rc.user?.login ?: "revisor"}")
+                      if (lineNum != null) append(" · línea $lineNum")
+                      if (rel.isNotEmpty()) append(" · $rel")
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                  )
+                  Spacer(modifier = Modifier.height(4.dp))
+                  MarkdownView(content = rc.body)
+                }
+              }
             }
           }
         }

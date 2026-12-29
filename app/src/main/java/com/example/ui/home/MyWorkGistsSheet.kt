@@ -23,6 +23,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Public
@@ -65,6 +67,7 @@ import com.example.data.ai.AiRepository
 import com.example.data.model.CreateGistFileRequest
 import com.example.data.model.CreateGistRequest
 import com.example.data.model.GitHubGist
+import com.example.data.model.UpdateGistRequest
 import com.example.data.remote.GitHubApiService
 import com.example.data.util.GitHubFormatters
 import com.example.ui.components.EmptyStateView
@@ -94,6 +97,9 @@ fun MyWorkGistsSheet(
   var viewingFileContent by remember { mutableStateOf<String?>(null) }
   var isFileLoading by remember { mutableStateOf(false) }
   var showCreateDialog by remember { mutableStateOf(false) }
+  var editingGist by remember { mutableStateOf<GitHubGist?>(null) }
+  var deletingGist by remember { mutableStateOf<GitHubGist?>(null) }
+  var isDeleting by remember { mutableStateOf(false) }
 
   fun load() {
     isLoading = true
@@ -283,6 +289,24 @@ fun MyWorkGistsSheet(
                       )
                     }
                   }
+                  if (!showPublic && hasToken) {
+                    IconButton(
+                      onClick = {
+                        scope.launch {
+                          try {
+                            editingGist = apiService.getGist(gist.id)
+                          } catch (e: Exception) {
+                            Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+                          }
+                        }
+                      }
+                    ) {
+                      Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.edit_gist), modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = { deletingGist = gist }) {
+                      Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.delete_gist), modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+                    }
+                  }
                   IconButton(
                     onClick = {
                       context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(gist.htmlUrl)))
@@ -319,6 +343,128 @@ fun MyWorkGistsSheet(
       onDismiss = { showCreateDialog = false }
     )
   }
+
+  editingGist?.let { gist ->
+    EditGistDialog(
+      gist = gist,
+      apiService = apiService,
+      onUpdated = { updated ->
+        gists = gists.map { if (it.id == updated.id) updated else it }
+        Toast.makeText(context, "Gist actualizado", Toast.LENGTH_SHORT).show()
+      },
+      onDismiss = { editingGist = null }
+    )
+  }
+
+  deletingGist?.let { gist ->
+    AlertDialog(
+      onDismissRequest = { if (!isDeleting) deletingGist = null },
+      title = { Text(stringResource(R.string.delete_gist)) },
+      text = { Text("¿Eliminar definitivamente este Gist (${gist.files.keys.firstOrNull() ?: gist.id})?") },
+      confirmButton = {
+        Button(
+          onClick = {
+            if (isDeleting) return@Button
+            isDeleting = true
+            scope.launch {
+              try {
+                val resp = apiService.deleteGist(gist.id)
+                if (resp.isSuccessful) {
+                  gists = gists.filterNot { it.id == gist.id }
+                  deletingGist = null
+                  Toast.makeText(context, "Gist eliminado", Toast.LENGTH_SHORT).show()
+                } else {
+                  Toast.makeText(context, "Error (${resp.code()})", Toast.LENGTH_SHORT).show()
+                }
+              } catch (e: Exception) {
+                Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+              } finally {
+                isDeleting = false
+              }
+            }
+          },
+          enabled = !isDeleting
+        ) { Text(if (isDeleting) "Eliminando…" else "Eliminar") }
+      },
+      dismissButton = {
+        TextButton(onClick = { deletingGist = null }, enabled = !isDeleting) { Text("Cancelar") }
+      }
+    )
+  }
+}
+
+@Composable
+private fun EditGistDialog(
+  gist: GitHubGist,
+  apiService: GitHubApiService,
+  onUpdated: (GitHubGist) -> Unit,
+  onDismiss: () -> Unit
+) {
+  val firstEntry = gist.files.entries.firstOrNull()
+  val filename = firstEntry?.key ?: "snippet.txt"
+  var description by remember(gist.id) { mutableStateOf(gist.description.orEmpty()) }
+  var content by remember(gist.id) { mutableStateOf(firstEntry?.value?.content.orEmpty()) }
+  var isSaving by remember { mutableStateOf(false) }
+  var error by remember { mutableStateOf<String?>(null) }
+  val scope = rememberCoroutineScope()
+
+  AlertDialog(
+    onDismissRequest = { if (!isSaving) onDismiss() },
+    title = { Text("${stringResource(R.string.edit_gist)} · $filename") },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+          value = description,
+          onValueChange = { description = it },
+          label = { Text("Descripción") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+          value = content,
+          onValueChange = { content = it },
+          label = { Text("Contenido") },
+          minLines = 5,
+          maxLines = 10,
+          textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
+          modifier = Modifier.fillMaxWidth()
+        )
+        error?.let {
+          Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = {
+          if (content.isBlank() || isSaving) return@Button
+          isSaving = true
+          error = null
+          scope.launch {
+            try {
+              val updated = apiService.updateGist(
+                gistId = gist.id,
+                request = UpdateGistRequest(
+                  description = description.trim(),
+                  files = mapOf(filename to CreateGistFileRequest(content))
+                )
+              )
+              onUpdated(updated)
+              onDismiss()
+            } catch (e: Exception) {
+              error = GitHubFormatters.errorMessageSpanish(e)
+            } finally {
+              isSaving = false
+            }
+          }
+        },
+        enabled = !isSaving && content.isNotBlank()
+      ) { Text(if (isSaving) "Guardando…" else "Guardar") }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss, enabled = !isSaving) { Text("Cancelar") }
+    }
+  )
 }
 
 @Composable

@@ -4,11 +4,14 @@ import com.example.data.model.CreateCommentRequest
 import com.example.data.model.CreateGistRequest
 import com.example.data.model.CreateIssueRequest
 import com.example.data.model.CreatePullRequestBody
+import com.example.data.model.CreatePullReviewCommentRequest
 import com.example.data.model.CreatePullReviewRequest
 import com.example.data.model.CreateReactionRequest
 import com.example.data.model.CreateRefRequest
+import com.example.data.model.CreateReleaseRequest
 import com.example.data.model.CreateRepoRequest
 import com.example.data.model.DeleteFileRequest
+import com.example.data.model.DispatchWorkflowRequest
 import com.example.data.model.GitHubBranch
 import com.example.data.model.GitHubCheckRunsResponse
 import com.example.data.model.GitHubCodeSearchResponse
@@ -27,26 +30,31 @@ import com.example.data.model.GitHubNotification
 import com.example.data.model.GitHubOrg
 import com.example.data.model.GitHubPullRequestDetail
 import com.example.data.model.GitHubPullRequestFile
+import com.example.data.model.GitHubPullReviewComment
 import com.example.data.model.GitHubReaction
 import com.example.data.model.GitHubRelease
 import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubUser
 import com.example.data.model.GitHubWorkflowJobsResponse
 import com.example.data.model.GitHubWorkflowRunsResponse
+import com.example.data.model.GitHubWorkflowsResponse
 import com.example.data.model.GraphQLRequest
 import com.example.data.model.GraphQLResponse
 import com.example.data.model.MergePullRequest
 import com.example.data.model.MergePullResult
 import com.example.data.model.RateLimitResponse
 import com.example.data.model.ReadmeResponse
+import com.example.data.model.ReplaceTopicsRequest
 import com.example.data.model.RepoSearchResponse
 import com.example.data.model.RequestReviewersRequest
 import com.example.data.model.SetLabelsRequest
 import com.example.data.model.SubscriptionResponse
 import com.example.data.model.UpdateFileRequest
 import com.example.data.model.UpdateFileResponse
+import com.example.data.model.UpdateGistRequest
 import com.example.data.model.UpdateIssueMetaRequest
 import com.example.data.model.UpdateIssueRequest
+import com.example.data.model.UpdateRepoRequest
 import com.example.data.model.UpdateSubscriptionRequest
 import com.example.data.model.UserSearchResponse
 import com.squareup.moshi.Moshi
@@ -542,6 +550,74 @@ interface GitHubApiService {
     @Path("comment_id") commentId: Long,
     @Body request: CreateReactionRequest
   ): GitHubReaction
+
+  // Inline PR Diff Review Comments
+  @GET("repos/{owner}/{repo}/pulls/{pull_number}/comments")
+  suspend fun getPullReviewComments(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("pull_number") pullNumber: Int,
+    @Query("per_page") perPage: Int = 100
+  ): List<GitHubPullReviewComment>
+
+  @POST("repos/{owner}/{repo}/pulls/{pull_number}/comments")
+  suspend fun createPullReviewComment(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("pull_number") pullNumber: Int,
+    @Body request: CreatePullReviewCommentRequest
+  ): GitHubPullReviewComment
+
+  // Workflow Dispatch
+  @GET("repos/{owner}/{repo}/actions/workflows")
+  suspend fun getRepoWorkflows(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Query("per_page") perPage: Int = 30
+  ): GitHubWorkflowsResponse
+
+  @POST("repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches")
+  suspend fun dispatchWorkflow(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("workflow_id") workflowId: Long,
+    @Body request: DispatchWorkflowRequest
+  ): Response<Unit>
+
+  // Create Release
+  @POST("repos/{owner}/{repo}/releases")
+  suspend fun createRelease(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Body request: CreateReleaseRequest
+  ): GitHubRelease
+
+  // Edit / Delete Gists
+  @PATCH("gists/{gist_id}")
+  suspend fun updateGist(
+    @Path("gist_id") gistId: String,
+    @Body request: UpdateGistRequest
+  ): GitHubGist
+
+  @DELETE("gists/{gist_id}")
+  suspend fun deleteGist(
+    @Path("gist_id") gistId: String
+  ): Response<Unit>
+
+  // Update Repo Settings & Topics
+  @PATCH("repos/{owner}/{repo}")
+  suspend fun updateRepo(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Body request: UpdateRepoRequest
+  ): GitHubRepo
+
+  @PUT("repos/{owner}/{repo}/topics")
+  suspend fun replaceRepoTopics(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Body request: ReplaceTopicsRequest
+  ): Response<Unit>
 
   companion object {
     private const val BASE_URL = "https://api.github.com/"

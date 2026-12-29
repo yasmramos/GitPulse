@@ -125,6 +125,13 @@ interface AiRepository {
     tagName: String,
     releaseBody: String
   ): Flow<AiUiState>
+
+  fun draftReleaseNotesStream(
+    repoName: String,
+    tagName: String,
+    releaseTitle: String,
+    notes: String
+  ): Flow<AiUiState>
 }
 
 class FirebaseAiRepository : AiRepository {
@@ -557,6 +564,25 @@ class FirebaseAiRepository : AiRepository {
       timeoutMessage = "Tiempo de espera agotado al resumir la release.",
       fallbackError = "No se pudo resumir la release con IA.",
       logLabel = "Summarize release"
+    )
+  }
+
+  override fun draftReleaseNotesStream(
+    repoName: String,
+    tagName: String,
+    releaseTitle: String,
+    notes: String
+  ): Flow<AiUiState> {
+    val prompt = """
+      Redacta en español y en Markdown limpio las notas de lanzamiento para la release '$tagName' (${releaseTitle.ifBlank { tagName }}) del repositorio '$repoName'.
+      Notas iniciales del usuario: ${notes.ifBlank { "(solo versión)" }}
+      Devuelve SOLO el cuerpo en Markdown con secciones breves (Novedades, Correcciones, Notas de actualización).
+    """.trimIndent()
+    return streamPrompt(
+      prompt = prompt,
+      timeoutMessage = "Tiempo de espera agotado al redactar notas.",
+      fallbackError = "No se pudieron redactar las notas con IA.",
+      logLabel = "Draft release"
     )
   }
 }

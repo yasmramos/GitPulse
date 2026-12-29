@@ -714,3 +714,76 @@ data class CreateReactionRequest(
   @Json(name = "content") val content: String
 )
 
+// Inline PR Diff Review Comments
+@JsonClass(generateAdapter = true)
+data class GitHubPullReviewComment(
+  @Json(name = "id") val id: Long,
+  @Json(name = "body") val body: String,
+  @Json(name = "path") val path: String,
+  @Json(name = "line") val line: Int? = null,
+  @Json(name = "original_line") val originalLine: Int? = null,
+  @Json(name = "side") val side: String? = null,
+  @Json(name = "commit_id") val commitId: String? = null,
+  @Json(name = "created_at") val createdAt: String? = null,
+  @Json(name = "user") val user: GitHubUser? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CreatePullReviewCommentRequest(
+  @Json(name = "body") val body: String,
+  @Json(name = "commit_id") val commitId: String,
+  @Json(name = "path") val path: String,
+  @Json(name = "line") val line: Int,
+  @Json(name = "side") val side: String = "RIGHT"
+)
+
+// Workflow Dispatch
+@JsonClass(generateAdapter = true)
+data class GitHubWorkflow(
+  @Json(name = "id") val id: Long,
+  @Json(name = "name") val name: String,
+  @Json(name = "path") val path: String,
+  @Json(name = "state") val state: String = "active"
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubWorkflowsResponse(
+  @Json(name = "workflows") val workflows: List<GitHubWorkflow> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class DispatchWorkflowRequest(
+  @Json(name = "ref") val ref: String
+)
+
+// Create Release
+@JsonClass(generateAdapter = true)
+data class CreateReleaseRequest(
+  @Json(name = "tag_name") val tagName: String,
+  @Json(name = "name") val name: String? = null,
+  @Json(name = "body") val body: String? = null,
+  @Json(name = "draft") val draft: Boolean = false,
+  @Json(name = "prerelease") val prerelease: Boolean = false
+)
+
+// Update Gist
+@JsonClass(generateAdapter = true)
+data class UpdateGistRequest(
+  @Json(name = "description") val description: String,
+  @Json(name = "files") val files: Map<String, CreateGistFileRequest>
+)
+
+// Update Repo Settings & Topics
+@JsonClass(generateAdapter = true)
+data class UpdateRepoRequest(
+  @Json(name = "description") val description: String? = null,
+  @Json(name = "homepage") val homepage: String? = null,
+  @Json(name = "private") val isPrivate: Boolean? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class ReplaceTopicsRequest(
+  @Json(name = "names") val names: List<String>
+)
+
+

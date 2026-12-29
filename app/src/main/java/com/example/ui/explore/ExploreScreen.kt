@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.PersonSearch
 import androidx.compose.material.icons.outlined.SearchOff
@@ -95,6 +96,10 @@ fun ExploreScreen(
   var searchQuery by rememberSaveable { mutableStateOf("kotlin android") }
   var searchType by rememberSaveable { mutableStateOf(SearchType.REPOSITORIES) }
   var sortOption by rememberSaveable { mutableStateOf(RepoSort.STARS) }
+  var showAdvancedFilters by rememberSaveable { mutableStateOf(false) }
+  var selectedLanguage by rememberSaveable { mutableStateOf<String?>(null) }
+  var minStarsFilter by rememberSaveable { mutableStateOf<Int?>(null) }
+  var updatedWindowDays by rememberSaveable { mutableStateOf<Int?>(null) }
   var currentPage by remember { mutableIntStateOf(1) }
   var totalCount by remember { mutableIntStateOf(0) }
 
@@ -112,16 +117,40 @@ fun ExploreScreen(
 
   val quickTags = listOf("kotlin", "jetpack-compose", "android", "python", "typescript", "rust", "go", "ai")
 
+  fun buildEffectiveQuery(
+    rawQuery: String,
+    lang: String?,
+    minStars: Int?,
+    days: Int?
+  ): String {
+    val parts = mutableListOf<String>()
+    val clean = rawQuery.trim()
+    if (clean.isNotEmpty()) parts.add(clean)
+    if (!lang.isNullOrBlank()) parts.add("language:$lang")
+    if (minStars != null) parts.add("stars:>=$minStars")
+    if (days != null) {
+      val cal = java.util.Calendar.getInstance().apply {
+        add(java.util.Calendar.DAY_OF_YEAR, -days)
+      }
+      val dateStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(cal.time)
+      parts.add("pushed:>=$dateStr")
+    }
+    return parts.joinToString(" ")
+  }
+
   fun executeSearch(
     query: String = searchQuery,
     type: SearchType = searchType,
     sort: RepoSort = sortOption,
+    lang: String? = selectedLanguage,
+    minStars: Int? = minStarsFilter,
+    days: Int? = updatedWindowDays,
     page: Int = 1,
     append: Boolean = false,
     fromRefresh: Boolean = false
   ) {
     val cleanQuery = query.trim()
-    if (cleanQuery.isEmpty()) return
+    if (cleanQuery.isEmpty() && lang == null) return
     if (!append) {
       if (fromRefresh) isRefreshing = true else isLoading = true
       errorMessage = null
@@ -132,8 +161,9 @@ fun ExploreScreen(
     coroutineScope.launch {
       try {
         if (type == SearchType.REPOSITORIES) {
+          val finalQuery = buildEffectiveQuery(cleanQuery, lang, minStars, days)
           val response = apiService.searchRepositories(
-            query = cleanQuery,
+            query = finalQuery,
             sort = sort.apiValue,
             page = page
           )
@@ -343,6 +373,70 @@ fun ExploreScreen(
                   },
                   label = { Text(stringResource(option.labelRes)) },
                   modifier = Modifier.testTag("sort_${option.apiValue}_chip")
+                )
+              }
+              val hasActiveFilter = selectedLanguage != null || minStarsFilter != null || updatedWindowDays != null
+              FilterChip(
+                selected = showAdvancedFilters || hasActiveFilter,
+                onClick = { showAdvancedFilters = !showAdvancedFilters },
+                leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                label = { Text(stringResource(R.string.explore_filters)) },
+                modifier = Modifier.testTag("explore_filters_toggle_chip")
+              )
+            }
+          }
+        }
+
+        AnimatedVisibility(visible = searchType == SearchType.REPOSITORIES && showAdvancedFilters) {
+          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val languages = listOf("kotlin", "java", "python", "typescript", "rust", "go", "swift")
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+              languages.forEach { lang ->
+                val selected = selectedLanguage == lang
+                FilterChip(
+                  selected = selected,
+                  onClick = {
+                    val next = if (selected) null else lang
+                    selectedLanguage = next
+                    executeSearch(lang = next)
+                  },
+                  label = { Text(lang.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall) }
+                )
+              }
+            }
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+              listOf(100 to "100+ ★", 1000 to "1k+ ★", 10000 to "10k+ ★").forEach { (stars, label) ->
+                val selected = minStarsFilter == stars
+                FilterChip(
+                  selected = selected,
+                  onClick = {
+                    val next = if (selected) null else stars
+                    minStarsFilter = next
+                    executeSearch(minStars = next)
+                  },
+                  label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                )
+              }
+              listOf(7 to "7 días", 30 to "30 días", 365 to "1 año").forEach { (days, label) ->
+                val selected = updatedWindowDays == days
+                FilterChip(
+                  selected = selected,
+                  onClick = {
+                    val next = if (selected) null else days
+                    updatedWindowDays = next
+                    executeSearch(days = next)
+                  },
+                  label = { Text(label, style = MaterialTheme.typography.labelSmall) }
                 )
               }
             }

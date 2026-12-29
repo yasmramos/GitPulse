@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Commit
 import androidx.compose.material.icons.filled.CompareArrows
@@ -236,27 +237,55 @@ fun ReleasesTabContent(
   error: String?,
   repoFullName: String = "",
   aiRepository: AiRepository? = null,
+  canCreateRelease: Boolean = false,
+  onCreateReleaseClick: () -> Unit = {},
   onRetry: () -> Unit
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   var aiSummaries by remember { mutableStateOf<Map<Long, AiUiState>>(emptyMap()) }
 
-  when {
-    isLoading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-      CircularProgressIndicator()
+  Column(modifier = Modifier.fillMaxSize()) {
+    if (canCreateRelease) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+      ) {
+        Text(
+          text = "Releases (${releases.size})",
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        OutlinedButton(
+          onClick = onCreateReleaseClick,
+          modifier = Modifier.testTag("open_create_release_btn")
+        ) {
+          Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(stringResource(R.string.new_release), style = MaterialTheme.typography.labelSmall)
+        }
+      }
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
-    error != null -> ErrorStateView(message = error, onRetry = onRetry)
-    releases.isEmpty() -> EmptyStateView(
-      icon = Icons.Default.LocalOffer,
-      title = "Sin releases publicados",
-      subtitle = "Este repositorio aún no tiene versiones etiquetadas."
-    )
-    else -> LazyColumn(
-      modifier = Modifier.fillMaxSize(),
-      contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+
+    when {
+      isLoading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator()
+      }
+      error != null -> ErrorStateView(message = error, onRetry = onRetry)
+      releases.isEmpty() -> EmptyStateView(
+        icon = Icons.Default.LocalOffer,
+        title = "Sin releases publicados",
+        subtitle = "Este repositorio aún no tiene versiones etiquetadas."
+      )
+      else -> LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
       items(releases, key = { it.id }) { release ->
         val relDate = GitHubFormatters.formatRelativeTime(release.publishedAt)
         val summaryState = aiSummaries[release.id] ?: AiUiState.Idle
@@ -446,6 +475,7 @@ fun ReleasesTabContent(
         }
       }
     }
+  }
   }
 }
 
