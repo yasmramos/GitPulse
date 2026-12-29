@@ -16,6 +16,11 @@ enum class ThemeMode(val key: String) {
   }
 }
 
+data class SavedAccount(
+  val label: String,
+  val token: String
+)
+
 class SettingsRepository(context: Context) {
   private val prefs = context.applicationContext.getSharedPreferences(
     PREFS_NAME,
@@ -40,6 +45,9 @@ class SettingsRepository(context: Context) {
     prefs.getBoolean(KEY_NOTIFICATIONS_ENABLED, false)
   )
   val notificationsEnabled: StateFlow<Boolean> = _notificationsEnabled.asStateFlow()
+
+  private val _savedAccounts = MutableStateFlow(loadAccounts())
+  val savedAccounts: StateFlow<List<SavedAccount>> = _savedAccounts.asStateFlow()
 
   fun currentToken(): String = _token.value.trim()
 
@@ -95,6 +103,43 @@ class SettingsRepository(context: Context) {
     prefs.edit().putString(KEY_LAST_NOTIF_ID, id).apply()
   }
 
+  fun saveAccount(label: String, tokenValue: String) {
+    val cleanToken = tokenValue.trim()
+    val cleanLabel = label.trim().ifBlank { "Cuenta" }
+    if (cleanToken.isEmpty()) return
+    val updated = (listOf(SavedAccount(cleanLabel, cleanToken)) +
+      _savedAccounts.value.filterNot { it.token == cleanToken }).take(6)
+    persistAccounts(updated)
+    saveToken(cleanToken)
+  }
+
+  fun switchAccount(account: SavedAccount) {
+    saveToken(account.token)
+  }
+
+  fun removeAccount(tokenValue: String) {
+    val updated = _savedAccounts.value.filterNot { it.token == tokenValue }
+    persistAccounts(updated)
+    if (currentToken() == tokenValue) {
+      clearToken()
+    }
+  }
+
+  private fun persistAccounts(accounts: List<SavedAccount>) {
+    val encoded = accounts.joinToString(SEPARATOR) { "${it.label}$FIELD_SEP${it.token}" }
+    prefs.edit().putString(KEY_SAVED_ACCOUNTS, encoded).apply()
+    _savedAccounts.value = accounts
+  }
+
+  private fun loadAccounts(): List<SavedAccount> {
+    val raw = prefs.getString(KEY_SAVED_ACCOUNTS, "").orEmpty()
+    if (raw.isBlank()) return emptyList()
+    return raw.split(SEPARATOR).mapNotNull { entry ->
+      val parts = entry.split(FIELD_SEP, limit = 2)
+      if (parts.size == 2 && parts[1].isNotBlank()) SavedAccount(parts[0], parts[1]) else null
+    }
+  }
+
   private fun loadList(key: String): List<String> {
     val raw = prefs.getString(key, "").orEmpty()
     if (raw.isBlank()) return emptyList()
@@ -109,6 +154,8 @@ class SettingsRepository(context: Context) {
     private const val KEY_RECENT_REPOS = "recent_repos"
     private const val KEY_NOTIFICATIONS_ENABLED = "bg_notifications_enabled"
     private const val KEY_LAST_NOTIF_ID = "last_seen_notif_id"
+    private const val KEY_SAVED_ACCOUNTS = "saved_accounts"
     private const val SEPARATOR = "\u001F"
+    private const val FIELD_SEP = "\u001E"
   }
 }

@@ -34,6 +34,8 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Label
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PersonAdd
@@ -142,6 +144,8 @@ fun PullRequestDetailSheet(
   var newComment by remember { mutableStateOf("") }
   var isSendingComment by remember { mutableStateOf(false) }
   var isTogglingState by remember { mutableStateOf(false) }
+  var isLocked by remember(issue.id) { mutableStateOf(issue.isLocked) }
+  var isTogglingLock by remember(issue.id) { mutableStateOf(false) }
   var aiReviewState by remember(issue.id) { mutableStateOf<AiUiState>(AiUiState.Idle) }
   var showReviewDialog by remember { mutableStateOf(false) }
   var showMergeDialog by remember { mutableStateOf(false) }
@@ -283,6 +287,57 @@ fun PullRequestDetailSheet(
                 Text(
                   text = stringResource(if (currentState == "open") R.string.close_issue else R.string.reopen_issue),
                   style = MaterialTheme.typography.labelSmall
+                )
+              }
+            }
+            if (hasToken) {
+              IconButton(
+                enabled = !isTogglingLock,
+                onClick = {
+                  if (isTogglingLock) return@IconButton
+                  isTogglingLock = true
+                  scope.launch {
+                    try {
+                      val resp = if (isLocked) {
+                        apiService.unlockIssue(owner, repoName, issue.number)
+                      } else {
+                        apiService.lockIssue(owner, repoName, issue.number)
+                      }
+                      if (resp.isSuccessful) {
+                        isLocked = !isLocked
+                        onMetaUpdated(
+                          issue.copy(
+                            state = currentState,
+                            title = currentTitle,
+                            body = currentBody,
+                            labels = currentLabels,
+                            assignees = currentAssignees,
+                            milestone = currentMilestone,
+                            isLocked = isLocked
+                          )
+                        )
+                        Toast.makeText(
+                          context,
+                          if (isLocked) "Conversación bloqueada" else "Conversación desbloqueada",
+                          Toast.LENGTH_SHORT
+                        ).show()
+                      } else {
+                        Toast.makeText(context, "No se pudo actualizar (${resp.code()})", Toast.LENGTH_SHORT).show()
+                      }
+                    } catch (e: Exception) {
+                      Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+                    } finally {
+                      isTogglingLock = false
+                    }
+                  }
+                },
+                modifier = Modifier.testTag("toggle_pr_lock_btn")
+              ) {
+                Icon(
+                  imageVector = if (isLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                  contentDescription = stringResource(if (isLocked) R.string.unlock_conversation else R.string.lock_conversation),
+                  tint = if (isLocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.size(20.dp)
                 )
               }
             }

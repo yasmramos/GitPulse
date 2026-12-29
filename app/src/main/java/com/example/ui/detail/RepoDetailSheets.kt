@@ -46,8 +46,10 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.PostAdd
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -91,6 +93,8 @@ import com.example.R
 import com.example.data.ai.AiRepository
 import com.example.data.ai.AiUiState
 import com.example.data.model.CreateCommentRequest
+import com.example.data.model.CreateGistFileRequest
+import com.example.data.model.CreateGistRequest
 import com.example.data.model.CreateIssueRequest
 import com.example.data.model.CreateReactionRequest
 import com.example.data.model.DeleteFileRequest
@@ -139,6 +143,7 @@ fun CodeViewerSheet(
   var editedContent by remember(fileName, content) { mutableStateOf(content.orEmpty()) }
   var commitMessage by remember(fileName) { mutableStateOf("") }
   var isCommitting by remember(fileName) { mutableStateOf(false) }
+  var isSavingGist by remember(fileName) { mutableStateOf(false) }
   var isSuggestingMsg by remember(fileName) { mutableStateOf(false) }
   var commitError by remember(fileName) { mutableStateOf<String?>(null) }
   var aiState by remember(fileName) { mutableStateOf<AiUiState>(AiUiState.Idle) }
@@ -277,6 +282,40 @@ fun CodeViewerSheet(
                 contentDescription = stringResource(R.string.explain_with_ai),
                 tint = if (showAiExplanation) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
               )
+            }
+            if (canEdit && apiService != null) {
+              IconButton(
+                enabled = !isSavingGist,
+                onClick = {
+                  val fileContent = content
+                  if (fileContent.isBlank() || isSavingGist) return@IconButton
+                  isSavingGist = true
+                  scope.launch {
+                    try {
+                      val baseName = fileName.substringAfterLast('/')
+                      val desc = if (owner.isNotBlank() && repoName.isNotBlank()) "$owner/$repoName · $fileName" else fileName
+                      apiService.createGist(
+                        CreateGistRequest(
+                          description = desc,
+                          isPublic = false,
+                          files = mapOf(baseName to CreateGistFileRequest(fileContent))
+                        )
+                      )
+                      Toast.makeText(context, "Guardado como Gist secreto", Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                      Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+                    } finally {
+                      isSavingGist = false
+                    }
+                  }
+                },
+                modifier = Modifier.testTag("code_save_as_gist_btn")
+              ) {
+                Icon(
+                  imageVector = Icons.Default.PostAdd,
+                  contentDescription = stringResource(R.string.save_as_gist)
+                )
+              }
             }
           }
         }
@@ -831,6 +870,8 @@ fun IssueDetailSheet(
   var editingComment by remember(issue.id) { mutableStateOf<GitHubIssueComment?>(null) }
   var deletingComment by remember(issue.id) { mutableStateOf<GitHubIssueComment?>(null) }
   var isTogglingState by remember(issue.id) { mutableStateOf(false) }
+  var isLocked by remember(issue.id) { mutableStateOf(issue.isLocked) }
+  var isTogglingLock by remember(issue.id) { mutableStateOf(false) }
   var newComment by remember { mutableStateOf("") }
   var isSending by remember { mutableStateOf(false) }
   var errorMsg by remember { mutableStateOf<String?>(null) }
@@ -907,6 +948,57 @@ fun IssueDetailSheet(
               Text(
                 text = stringResource(if (currentState == "open") R.string.close_issue else R.string.reopen_issue),
                 style = MaterialTheme.typography.labelSmall
+              )
+            }
+          }
+          if (hasToken) {
+            IconButton(
+              enabled = !isTogglingLock,
+              onClick = {
+                if (isTogglingLock) return@IconButton
+                isTogglingLock = true
+                scope.launch {
+                  try {
+                    val resp = if (isLocked) {
+                      apiService.unlockIssue(owner, repoName, issue.number)
+                    } else {
+                      apiService.lockIssue(owner, repoName, issue.number)
+                    }
+                    if (resp.isSuccessful) {
+                      isLocked = !isLocked
+                      onMetaUpdated(
+                        issue.copy(
+                          state = currentState,
+                          title = currentTitle,
+                          body = currentBody,
+                          labels = currentLabels,
+                          assignees = currentAssignees,
+                          milestone = currentMilestone,
+                          isLocked = isLocked
+                        )
+                      )
+                      Toast.makeText(
+                        context,
+                        if (isLocked) "Conversación bloqueada" else "Conversación desbloqueada",
+                        Toast.LENGTH_SHORT
+                      ).show()
+                    } else {
+                      Toast.makeText(context, "No se pudo actualizar (${resp.code()})", Toast.LENGTH_SHORT).show()
+                    }
+                  } catch (e: Exception) {
+                    Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+                  } finally {
+                    isTogglingLock = false
+                  }
+                }
+              },
+              modifier = Modifier.testTag("toggle_issue_lock_btn")
+            ) {
+              Icon(
+                imageVector = if (isLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                contentDescription = stringResource(if (isLocked) R.string.unlock_conversation else R.string.lock_conversation),
+                tint = if (isLocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
               )
             }
           }

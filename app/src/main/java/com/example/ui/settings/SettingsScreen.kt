@@ -82,6 +82,7 @@ fun SettingsScreen(
 ) {
   val context = LocalContext.current
   val savedToken by settingsRepository.token.collectAsStateWithLifecycle()
+  val savedAccounts by settingsRepository.savedAccounts.collectAsStateWithLifecycle()
   val themeMode by settingsRepository.themeMode.collectAsStateWithLifecycle()
   val alertsEnabled by settingsRepository.notificationsEnabled.collectAsStateWithLifecycle()
 
@@ -119,6 +120,7 @@ fun SettingsScreen(
         if (settingsRepository.currentToken().isNotEmpty()) {
           val me = apiService.getAuthenticatedUser()
           connectedUser = me
+          settingsRepository.saveAccount("@${me.login}", settingsRepository.currentToken())
           statusMessage = "Conectado como @${me.login}"
         } else {
           connectedUser = null
@@ -333,6 +335,50 @@ fun SettingsScreen(
               style = MaterialTheme.typography.bodySmall,
               color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
             )
+          }
+
+          if (savedAccounts.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(12.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+              text = stringResource(R.string.saved_accounts),
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              savedAccounts.forEach { acc ->
+                val isActive = acc.token == savedToken
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  FilterChip(
+                    selected = isActive,
+                    onClick = {
+                      if (!isActive) {
+                        settingsRepository.switchAccount(acc)
+                        tokenInput = acc.token
+                        Toast.makeText(context, "Cambiado a ${acc.label}", Toast.LENGTH_SHORT).show()
+                      }
+                    },
+                    label = { Text(acc.label) },
+                    modifier = Modifier.weight(1f)
+                  )
+                  IconButton(
+                    onClick = { settingsRepository.removeAccount(acc.token) }
+                  ) {
+                    Icon(
+                      Icons.Default.Delete,
+                      contentDescription = "Quitar cuenta ${acc.label}",
+                      modifier = Modifier.size(18.dp),
+                      tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                  }
+                }
+              }
+            }
           }
         }
       }

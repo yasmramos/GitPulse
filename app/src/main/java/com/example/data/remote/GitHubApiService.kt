@@ -18,10 +18,13 @@ import com.example.data.model.DispatchWorkflowRequest
 import com.example.data.model.GitHubBranch
 import com.example.data.model.GitHubCheckRunsResponse
 import com.example.data.model.GitHubCodeSearchResponse
+import com.example.data.model.GitHubCommitActivity
 import com.example.data.model.GitHubCommitFull
 import com.example.data.model.GitHubCommitItem
 import com.example.data.model.GitHubCompareResponse
 import com.example.data.model.GitHubContentItem
+import com.example.data.model.GitHubContributor
+import com.example.data.model.GitHubDependabotAlert
 import com.example.data.model.GitHubEvent
 import com.example.data.model.GitHubGist
 import com.example.data.model.GitHubIssue
@@ -59,6 +62,8 @@ import com.example.data.model.UpdateIssueContentRequest
 import com.example.data.model.UpdateIssueMetaRequest
 import com.example.data.model.UpdateIssueRequest
 import com.example.data.model.UpdateMilestoneRequest
+import com.example.data.model.UpdateProfileRequest
+import com.example.data.model.UpdateReleaseRequest
 import com.example.data.model.UpdateRepoRequest
 import com.example.data.model.UpdateSubscriptionRequest
 import com.example.data.model.UserSearchResponse
@@ -719,6 +724,79 @@ interface GitHubApiService {
     @Path("username") username: String,
     @Body request: AddCollaboratorRequest = AddCollaboratorRequest()
   ): Response<Unit>
+
+  // Single issue/PR fetch (for deep-opening from notifications)
+  @GET("repos/{owner}/{repo}/issues/{issue_number}")
+  suspend fun getSingleIssue(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("issue_number") issueNumber: Int
+  ): GitHubIssue
+
+  // Mute / unsubscribe notification thread
+  @DELETE("notifications/threads/{thread_id}/subscription")
+  suspend fun unsubscribeNotificationThread(
+    @Path("thread_id") threadId: String
+  ): Response<Unit>
+
+  // Repo Insights: Contributors, Commit Activity, Dependabot Alerts
+  @GET("repos/{owner}/{repo}/contributors")
+  suspend fun getRepoContributors(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Query("per_page") perPage: Int = 30
+  ): List<GitHubContributor>
+
+  @GET("repos/{owner}/{repo}/stats/commit_activity")
+  suspend fun getCommitActivity(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String
+  ): Response<List<GitHubCommitActivity>>
+
+  @GET("repos/{owner}/{repo}/dependabot/alerts")
+  suspend fun getDependabotAlerts(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Query("state") state: String = "open",
+    @Query("per_page") perPage: Int = 25
+  ): List<GitHubDependabotAlert>
+
+  // Edit / Delete Releases
+  @PATCH("repos/{owner}/{repo}/releases/{release_id}")
+  suspend fun updateRelease(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("release_id") releaseId: Long,
+    @Body request: UpdateReleaseRequest
+  ): GitHubRelease
+
+  @DELETE("repos/{owner}/{repo}/releases/{release_id}")
+  suspend fun deleteRelease(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("release_id") releaseId: Long
+  ): Response<Unit>
+
+  // Lock / Unlock Issues & PRs
+  @PUT("repos/{owner}/{repo}/issues/{issue_number}/lock")
+  suspend fun lockIssue(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("issue_number") issueNumber: Int
+  ): Response<Unit>
+
+  @DELETE("repos/{owner}/{repo}/issues/{issue_number}/lock")
+  suspend fun unlockIssue(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("issue_number") issueNumber: Int
+  ): Response<Unit>
+
+  // Edit Authenticated User Profile
+  @PATCH("user")
+  suspend fun updateAuthenticatedUser(
+    @Body request: UpdateProfileRequest
+  ): GitHubUser
 
   companion object {
     private const val BASE_URL = "https://api.github.com/"

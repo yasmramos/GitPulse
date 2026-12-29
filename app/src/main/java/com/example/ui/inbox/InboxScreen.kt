@@ -31,6 +31,8 @@ import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.outlined.NotificationsOff
+import android.widget.Toast
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -56,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -92,8 +95,10 @@ fun InboxScreen(
   bookmarkedIds: Set<Long>,
   onToggleBookmark: (GitHubRepo) -> Unit,
   onRepoClick: (String, String) -> Unit,
+  onOpenIssue: (String, String, Int) -> Unit = { owner, repo, _ -> onRepoClick(owner, repo) },
   onOpenSettings: () -> Unit
 ) {
+  val context = LocalContext.current
   val token by settingsRepository.token.collectAsStateWithLifecycle()
   val recentRepos by settingsRepository.recentRepos.collectAsStateWithLifecycle()
   val hasToken = token.isNotBlank()
@@ -102,6 +107,7 @@ fun InboxScreen(
     mutableStateOf(if (hasToken) InboxSection.NOTIFICATIONS else InboxSection.TRENDING)
   }
   var showAllNotifications by remember { mutableStateOf(false) }
+  var reasonFilter by remember { mutableStateOf("all") }
 
   var notifications by remember { mutableStateOf<List<GitHubNotification>>(emptyList()) }
   var trendingRepos by remember { mutableStateOf<List<GitHubRepo>>(emptyList()) }
@@ -346,7 +352,12 @@ fun InboxScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp)
           ) {
             item {
-              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
                 FilterChip(
                   selected = !showAllNotifications,
                   onClick = { showAllNotifications = false },
@@ -357,22 +368,52 @@ fun InboxScreen(
                   onClick = { showAllNotifications = true },
                   label = { Text("Todas") }
                 )
+                listOf(
+                  "all" to "Todos motivos",
+                  "mention" to "Menciones",
+                  "review_requested" to "Revisión",
+                  "assign" to "Asignadas"
+                ).forEach { (key, label) ->
+                  FilterChip(
+                    selected = reasonFilter == key,
+                    onClick = { reasonFilter = key },
+                    label = { Text(label) }
+                  )
+                }
               }
             }
 
-            if (notifications.isEmpty()) {
+            val visibleNotifications = if (reasonFilter == "all") {
+              notifications
+            } else {
+              notifications.filter { it.reason == reasonFilter }
+            }
+
+            if (visibleNotifications.isEmpty()) {
               item {
                 EmptyStateView(
                   icon = Icons.Outlined.NotificationsNone,
                   title = "Todo al día",
-                  subtitle = "No tienes notificaciones ${if (showAllNotifications) "" else "sin leer "}en GitHub."
+                  subtitle = "No tienes notificaciones ${if (showAllNotifications) "" else "sin leer "}para este filtro."
                 )
               }
             } else {
-              items(notifications, key = { it.id }) { notif ->
+              items(visibleNotifications, key = { it.id }) { notif ->
+                val issueNum = remember(notif.subject.url) {
+                  val url = notif.subject.url.orEmpty()
+                  if (url.contains("/issues/") || url.contains("/pulls/")) {
+                    url.substringAfterLast('/').toIntOrNull()
+                  } else null
+                }
                 NotificationCard(
                   notification = notif,
-                  onOpen = { onRepoClick(notif.repository.owner.login, notif.repository.name) },
+                  onOpen = {
+                    if (issueNum != null) {
+                      onOpenIssue(notif.repository.owner.login, notif.repository.name, issueNum)
+                    } else {
+                      onRepoClick(notif.repository.owner.login, notif.repository.name)
+                    }
+                  },
                   onMarkRead = {
                     scope.launch {
                       try {
@@ -381,6 +422,21 @@ fun InboxScreen(
                           if (it.id == notif.id) it.copy(unread = false) else it
                         }
                       } catch (_: Exception) { }
+                    }
+                  },
+                  onMute = {
+                    scope.launch {
+                      try {
+                        val resp = apiService.unsubscribeNotificationThread(notif.id)
+                        if (resp.isSuccessful) {
+                          notifications = notifications.filterNot { it.id == notif.id }
+                          Toast.makeText(context, "Hilo silenciado", Toast.LENGTH_SHORT).show()
+                        } else {
+                          Toast.makeText(context, "No se pudo silenciar (${resp.code()})", Toast.LENGTH_SHORT).show()
+                        }
+                      } catch (e: Exception) {
+                        Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+                      }
                     }
                   }
                 )
@@ -418,7 +474,8 @@ fun InboxScreen(
 private fun NotificationCard(
   notification: GitHubNotification,
   onOpen: () -> Unit,
-  onMarkRead: () -> Unit
+  onMarkRead: () -> Unit,
+  onMute: () -> Unit
 ) {
   val (icon, tint) = when (notification.subject.type) {
     "PullRequest" -> Icons.Default.MergeType to GithubPurple
@@ -447,7 +504,7 @@ private fun NotificationCard(
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+        .padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
       verticalAlignment = Alignment.CenterVertically
     ) {
       Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
@@ -473,6 +530,14 @@ private fun NotificationCard(
           text = "${notification.reason}${if (rel.isNotEmpty()) " · $rel" else ""}",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+      }
+      IconButton(onClick = onMute) {
+        Icon(
+          Icons.Outlined.NotificationsOff,
+          contentDescription = stringResource(R.string.mute_thread),
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(18.dp)
         )
       }
       if (notification.unread) {

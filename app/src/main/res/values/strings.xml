@@ -124,4 +124,13 @@
     <string name="manage_milestones">Milestones</string>
     <string name="collaborators">Colaboradores</string>
     <string name="new_discussion">Nuevo debate</string>
+    <string name="repo_insights">Estadísticas</string>
+    <string name="lock_conversation">Bloquear</string>
+    <string name="unlock_conversation">Desbloquear</string>
+    <string name="edit_profile">Editar perfil</string>
+    <string name="save_as_gist">Guardar como Gist</string>
+    <string name="mute_thread">Silenciar hilo</string>
+    <string name="edit_release">Editar release</string>
+    <string name="delete_release">Eliminar release</string>
+    <string name="saved_accounts">Cuentas guardadas</string>
 </resources>

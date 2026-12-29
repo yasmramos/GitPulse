@@ -28,10 +28,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -43,9 +46,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -72,6 +77,7 @@ import com.example.data.model.ContributionCalendar
 import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubUser
 import com.example.data.model.GraphQLRequest
+import com.example.data.model.UpdateProfileRequest
 import com.example.data.remote.GitHubApiService
 import com.example.data.util.GitHubFormatters
 import com.example.ui.components.EmptyStateView
@@ -101,6 +107,8 @@ fun UserProfileScreen(
   var userRepos by remember { mutableStateOf<List<GitHubRepo>>(emptyList()) }
   var calendar by remember { mutableStateOf<ContributionCalendar?>(null) }
   var isFollowing by remember { mutableStateOf(false) }
+  var isOwnProfile by remember { mutableStateOf(false) }
+  var showEditProfileDialog by remember { mutableStateOf(false) }
   var isTogglingFollow by remember { mutableStateOf(false) }
   var socialSheetMode by remember { mutableStateOf<SocialListMode?>(null) }
   var isLoading by remember { mutableStateOf(true) }
@@ -118,8 +126,16 @@ fun UserProfileScreen(
         userRepos = apiService.getUserRepos(username)
         if (hasToken) {
           try {
-            isFollowing = apiService.isFollowingUser(username).isSuccessful
-          } catch (_: Exception) { }
+            val me = apiService.getAuthenticatedUser()
+            isOwnProfile = me.login.equals(username, ignoreCase = true)
+          } catch (_: Exception) {
+            isOwnProfile = false
+          }
+          if (!isOwnProfile) {
+            try {
+              isFollowing = apiService.isFollowingUser(username).isSuccessful
+            } catch (_: Exception) { }
+          }
           try {
             val safeLogin = username.replace("\"", "")
             val gql = """
@@ -282,7 +298,16 @@ fun UserProfileScreen(
 
                   if (hasToken) {
                     Spacer(modifier = Modifier.height(12.dp))
-                    if (isFollowing) {
+                    if (isOwnProfile) {
+                      OutlinedButton(
+                        onClick = { showEditProfileDialog = true },
+                        modifier = Modifier.testTag("edit_profile_btn")
+                      ) {
+                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.edit_profile))
+                      }
+                    } else if (isFollowing) {
                       OutlinedButton(
                         onClick = { toggleFollow() },
                         enabled = !isTogglingFollow,
@@ -390,6 +415,90 @@ fun UserProfileScreen(
       onDismiss = { socialSheetMode = null }
     )
   }
+
+  val currentProfile = user
+  if (showEditProfileDialog && currentProfile != null) {
+    EditProfileDialog(
+      user = currentProfile,
+      apiService = apiService,
+      onSaved = { updated ->
+        user = updated
+        Toast.makeText(context, "Perfil actualizado", Toast.LENGTH_SHORT).show()
+      },
+      onDismiss = { showEditProfileDialog = false }
+    )
+  }
+}
+
+@Composable
+private fun EditProfileDialog(
+  user: GitHubUser,
+  apiService: GitHubApiService,
+  onSaved: (GitHubUser) -> Unit,
+  onDismiss: () -> Unit
+) {
+  var name by remember { mutableStateOf(user.name.orEmpty()) }
+  var bio by remember { mutableStateOf(user.bio.orEmpty()) }
+  var company by remember { mutableStateOf(user.company.orEmpty()) }
+  var location by remember { mutableStateOf(user.location.orEmpty()) }
+  var blog by remember { mutableStateOf(user.blog.orEmpty()) }
+  var isSaving by remember { mutableStateOf(false) }
+  var error by remember { mutableStateOf<String?>(null) }
+  val scope = rememberCoroutineScope()
+
+  AlertDialog(
+    onDismissRequest = { if (!isSaving) onDismiss() },
+    title = { Text(stringResource(R.string.edit_profile)) },
+    text = {
+      Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nombre") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = bio, onValueChange = { bio = it }, label = { Text("Biografía") }, maxLines = 3, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = company, onValueChange = { company = it }, label = { Text("Empresa") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = location, onValueChange = { location = it }, label = { Text("Ubicación") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = blog, onValueChange = { blog = it }, label = { Text("Sitio web") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        error?.let {
+          Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        enabled = !isSaving,
+        onClick = {
+          isSaving = true
+          error = null
+          scope.launch {
+            try {
+              val updated = apiService.updateAuthenticatedUser(
+                UpdateProfileRequest(
+                  name = name.trim(),
+                  bio = bio.trim(),
+                  company = company.trim(),
+                  location = location.trim(),
+                  blog = blog.trim()
+                )
+              )
+              onSaved(updated)
+              onDismiss()
+            } catch (e: Exception) {
+              error = GitHubFormatters.errorMessageSpanish(e)
+            } finally {
+              isSaving = false
+            }
+          }
+        },
+        modifier = Modifier.testTag("save_profile_btn")
+      ) {
+        Text(if (isSaving) "Guardando…" else "Guardar")
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss, enabled = !isSaving) { Text("Cancelar") }
+    }
+  )
 }
 
 @Composable

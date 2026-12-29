@@ -1,6 +1,8 @@
 package com.example.ui
 
 import android.net.Uri
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
@@ -19,8 +21,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -134,19 +139,19 @@ fun GitPulseApp(
   val navBackStackEntry by navController.currentBackStackEntryAsState()
   val currentRoute = navBackStackEntry?.destination?.route
   val isImeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-  val showBottomBar = currentRoute in items.map { it.route } &&
+  val showTopLevelNav = currentRoute in items.map { it.route } &&
     !(currentRoute == Screen.AiHub.route && isImeOpen)
 
-  Scaffold(
-    modifier = Modifier.fillMaxSize(),
-    containerColor = MaterialTheme.colorScheme.background,
-    bottomBar = {
-      if (showBottomBar) {
-        NavigationBar {
+  BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val useRail = maxWidth >= 600.dp
+
+    Row(modifier = Modifier.fillMaxSize()) {
+      if (useRail && showTopLevelNav) {
+        NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
           items.forEach { screen ->
             val selected = currentRoute == screen.route
             val label = stringResource(screen.labelRes)
-            NavigationBarItem(
+            NavigationRailItem(
               icon = {
                 Icon(
                   imageVector = if (selected) screen.selectedIcon else screen.unselectedIcon,
@@ -160,13 +165,37 @@ fun GitPulseApp(
           }
         }
       }
-    }
-  ) { innerPadding ->
-    NavHost(
-      navController = navController,
-      startDestination = Screen.Home.route,
-      modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding())
-    ) {
+
+      Scaffold(
+        modifier = Modifier.weight(1f).fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+          if (!useRail && showTopLevelNav) {
+            NavigationBar {
+              items.forEach { screen ->
+                val selected = currentRoute == screen.route
+                val label = stringResource(screen.labelRes)
+                NavigationBarItem(
+                  icon = {
+                    Icon(
+                      imageVector = if (selected) screen.selectedIcon else screen.unselectedIcon,
+                      contentDescription = label
+                    )
+                  },
+                  label = { Text(label, maxLines = 1) },
+                  selected = selected,
+                  onClick = { if (!selected) navigateTopLevel(screen.route) }
+                )
+              }
+            }
+          }
+        }
+      ) { innerPadding ->
+        NavHost(
+          navController = navController,
+          startDestination = Screen.Home.route,
+          modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding())
+        ) {
       composable(Screen.Home.route) {
         HomeScreen(
           apiService = apiService,
@@ -209,6 +238,9 @@ fun GitPulseApp(
           onRepoClick = { owner, repo ->
             navController.navigate("repo_detail/${Uri.encode(owner)}/${Uri.encode(repo)}")
           },
+          onOpenIssue = { owner, repo, number ->
+            navController.navigate("repo_detail/${Uri.encode(owner)}/${Uri.encode(repo)}?issue=$number")
+          },
           onOpenSettings = { navigateTopLevel(Screen.Settings.route) }
         )
       }
@@ -235,17 +267,23 @@ fun GitPulseApp(
         )
       }
       composable(
-        route = "repo_detail/{owner}/{repo}",
+        route = "repo_detail/{owner}/{repo}?issue={issue}",
         arguments = listOf(
           navArgument("owner") { type = NavType.StringType },
-          navArgument("repo") { type = NavType.StringType }
+          navArgument("repo") { type = NavType.StringType },
+          navArgument("issue") {
+            type = NavType.IntType
+            defaultValue = -1
+          }
         )
       ) { backStackEntry ->
         val owner = backStackEntry.arguments?.getString("owner").orEmpty()
         val repo = backStackEntry.arguments?.getString("repo").orEmpty()
+        val issueNum = backStackEntry.arguments?.getInt("issue", -1)?.takeIf { it > 0 }
         RepoDetailScreen(
           owner = owner,
           repoName = repo,
+          initialIssueNumber = issueNum,
           apiService = apiService,
           settingsRepository = settingsRepository,
           aiRepository = aiRepository,
@@ -283,5 +321,7 @@ fun GitPulseApp(
         )
       }
     }
+  }
+  }
   }
 }

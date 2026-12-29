@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -139,6 +140,7 @@ fun RepoDetailScreen(
   onToggleBookmark: (GitHubRepo) -> Unit,
   onOwnerClick: (String) -> Unit,
   onRepoClick: (String, String) -> Unit = { _, _ -> },
+  initialIssueNumber: Int? = null,
   onBackClick: () -> Unit
 ) {
   val token by settingsRepository.token.collectAsStateWithLifecycle()
@@ -214,6 +216,10 @@ fun RepoDetailScreen(
   var isReleasesLoading by remember { mutableStateOf(false) }
   var releasesError by remember { mutableStateOf<String?>(null) }
   var showCreateReleaseDialog by remember { mutableStateOf(false) }
+  var editingRelease by remember { mutableStateOf<GitHubRelease?>(null) }
+  var deletingRelease by remember { mutableStateOf<GitHubRelease?>(null) }
+  var isDeletingRelease by remember { mutableStateOf(false) }
+  var showInsightsSheet by remember { mutableStateOf(false) }
   var showRepoSettingsDialog by remember { mutableStateOf(false) }
   var showManageLabelsDialog by remember { mutableStateOf(false) }
   var showManageMilestonesDialog by remember { mutableStateOf(false) }
@@ -496,7 +502,15 @@ fun RepoDetailScreen(
     }
   }
 
-  LaunchedEffect(owner, repoName) { loadRepository() }
+  LaunchedEffect(owner, repoName, initialIssueNumber) {
+    loadRepository()
+    if (initialIssueNumber != null && initialIssueNumber > 0) {
+      selectedTab = DetailTab.ISSUES
+      try {
+        selectedIssue = apiService.getSingleIssue(owner, repoName, initialIssueNumber)
+      } catch (_: Exception) { }
+    }
+  }
 
   LaunchedEffect(selectedTab) {
     when (selectedTab) {
@@ -560,6 +574,12 @@ fun RepoDetailScreen(
               }
             ) {
               Icon(Icons.Default.Share, contentDescription = stringResource(R.string.share))
+            }
+            IconButton(
+              onClick = { showInsightsSheet = true },
+              modifier = Modifier.testTag("repo_insights_btn")
+            ) {
+              Icon(Icons.Default.BarChart, contentDescription = stringResource(R.string.repo_insights))
             }
             if (hasToken) {
               IconButton(
@@ -1154,6 +1174,8 @@ fun RepoDetailScreen(
                 aiRepository = aiRepository,
                 canCreateRelease = hasToken,
                 onCreateReleaseClick = { showCreateReleaseDialog = true },
+                onEditRelease = if (hasToken) { { editingRelease = it } } else null,
+                onDeleteRelease = if (hasToken) { { deletingRelease = it } } else null,
                 onRetry = { loadReleases() }
               )
 
@@ -1467,6 +1489,74 @@ fun RepoDetailScreen(
         Toast.makeText(context, "Release ${created.tagName} publicada", Toast.LENGTH_SHORT).show()
       },
       onDismiss = { showCreateReleaseDialog = false }
+    )
+  }
+
+  editingRelease?.let { releaseToEdit ->
+    EditReleaseDialog(
+      owner = owner,
+      repoName = repoName,
+      release = releaseToEdit,
+      apiService = apiService,
+      onUpdated = { updated ->
+        releases = releases.map { if (it.id == updated.id) updated else it }
+        Toast.makeText(context, "Release ${updated.tagName} actualizada", Toast.LENGTH_SHORT).show()
+      },
+      onDismiss = { editingRelease = null }
+    )
+  }
+
+  deletingRelease?.let { releaseToDelete ->
+    AlertDialog(
+      onDismissRequest = { if (!isDeletingRelease) deletingRelease = null },
+      title = { Text(stringResource(R.string.delete_release)) },
+      text = { Text("¿Eliminar permanentemente la release \"${releaseToDelete.name?.ifBlank { null } ?: releaseToDelete.tagName}\"?") },
+      confirmButton = {
+        Button(
+          enabled = !isDeletingRelease,
+          onClick = {
+            isDeletingRelease = true
+            scope.launch {
+              try {
+                val resp = apiService.deleteRelease(owner, repoName, releaseToDelete.id)
+                if (resp.isSuccessful) {
+                  releases = releases.filterNot { it.id == releaseToDelete.id }
+                  Toast.makeText(context, "Release eliminada", Toast.LENGTH_SHORT).show()
+                  deletingRelease = null
+                } else {
+                  Toast.makeText(context, "No se pudo eliminar (${resp.code()})", Toast.LENGTH_SHORT).show()
+                }
+              } catch (e: Exception) {
+                Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+              } finally {
+                isDeletingRelease = false
+              }
+            }
+          },
+          modifier = Modifier.testTag("confirm_delete_release_btn")
+        ) {
+          Text(if (isDeletingRelease) "Eliminando…" else "Eliminar")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { deletingRelease = null }, enabled = !isDeletingRelease) {
+          Text("Cancelar")
+        }
+      }
+    )
+  }
+
+  if (showInsightsSheet) {
+    RepoInsightsSheet(
+      owner = owner,
+      repoName = repoName,
+      hasToken = hasToken,
+      apiService = apiService,
+      onUserClick = { login ->
+        showInsightsSheet = false
+        onOwnerClick(login)
+      },
+      onDismiss = { showInsightsSheet = false }
     )
   }
 

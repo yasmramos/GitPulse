@@ -29,7 +29,9 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Commit
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material3.Card
@@ -239,6 +241,8 @@ fun ReleasesTabContent(
   aiRepository: AiRepository? = null,
   canCreateRelease: Boolean = false,
   onCreateReleaseClick: () -> Unit = {},
+  onEditRelease: ((GitHubRelease) -> Unit)? = null,
+  onDeleteRelease: ((GitHubRelease) -> Unit)? = null,
   onRetry: () -> Unit
 ) {
   val context = LocalContext.current
@@ -321,16 +325,43 @@ fun ReleasesTabContent(
                   overflow = TextOverflow.Ellipsis
                 )
               }
-              IconButton(
-                onClick = {
-                  context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.htmlUrl)))
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onEditRelease != null) {
+                  IconButton(
+                    onClick = { onEditRelease(release) },
+                    modifier = Modifier.testTag("edit_release_btn_${release.id}")
+                  ) {
+                    Icon(
+                      Icons.Default.Edit,
+                      contentDescription = stringResource(R.string.edit_release),
+                      modifier = Modifier.size(18.dp)
+                    )
+                  }
                 }
-              ) {
-                Icon(
-                  Icons.Default.OpenInBrowser,
-                  contentDescription = "Abrir release",
-                  modifier = Modifier.size(20.dp)
-                )
+                if (onDeleteRelease != null) {
+                  IconButton(
+                    onClick = { onDeleteRelease(release) },
+                    modifier = Modifier.testTag("delete_release_btn_${release.id}")
+                  ) {
+                    Icon(
+                      Icons.Default.Delete,
+                      contentDescription = stringResource(R.string.delete_release),
+                      tint = MaterialTheme.colorScheme.error,
+                      modifier = Modifier.size(18.dp)
+                    )
+                  }
+                }
+                IconButton(
+                  onClick = {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.htmlUrl)))
+                  }
+                ) {
+                  Icon(
+                    Icons.Default.OpenInBrowser,
+                    contentDescription = "Abrir release",
+                    modifier = Modifier.size(20.dp)
+                  )
+                }
               }
             }
 

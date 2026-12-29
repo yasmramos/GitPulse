@@ -111,7 +111,8 @@ data class GitHubIssue(
   @Json(name = "assignees") val assignees: List<GitHubUser> = emptyList(),
   @Json(name = "milestone") val milestone: GitHubMilestone? = null,
   @Json(name = "pull_request") val pullRequest: GitHubPullRequestRef? = null,
-  @Json(name = "repository_url") val repositoryUrl: String? = null
+  @Json(name = "repository_url") val repositoryUrl: String? = null,
+  @Json(name = "locked") val isLocked: Boolean = false
 ) {
   val isPullRequest: Boolean get() = pullRequest != null
   val repoFullName: String?
@@ -878,6 +879,67 @@ data class UpdateMilestoneRequest(
 data class AddCollaboratorRequest(
   @Json(name = "permission") val permission: String = "push"
 )
+
+// Repo Insights: Contributors, Commit Activity, Dependabot Alerts
+@JsonClass(generateAdapter = true)
+data class GitHubContributor(
+  @Json(name = "id") val id: Long = 0,
+  @Json(name = "login") val login: String,
+  @Json(name = "avatar_url") val avatarUrl: String? = null,
+  @Json(name = "contributions") val contributions: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubCommitActivity(
+  @Json(name = "week") val week: Long = 0,
+  @Json(name = "total") val total: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class DependabotAdvisory(
+  @Json(name = "summary") val summary: String = "",
+  @Json(name = "severity") val severity: String = "medium"
+)
+
+@JsonClass(generateAdapter = true)
+data class DependabotPackage(
+  @Json(name = "name") val name: String = "",
+  @Json(name = "ecosystem") val ecosystem: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class DependabotDependency(
+  @Json(name = "package") val pkg: DependabotPackage? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubDependabotAlert(
+  @Json(name = "number") val number: Int,
+  @Json(name = "state") val state: String = "open",
+  @Json(name = "html_url") val htmlUrl: String? = null,
+  @Json(name = "security_advisory") val securityAdvisory: DependabotAdvisory? = null,
+  @Json(name = "dependency") val dependency: DependabotDependency? = null
+)
+
+// Edit / Delete Release
+@JsonClass(generateAdapter = true)
+data class UpdateReleaseRequest(
+  @Json(name = "name") val name: String? = null,
+  @Json(name = "body") val body: String? = null,
+  @Json(name = "draft") val draft: Boolean? = null,
+  @Json(name = "prerelease") val prerelease: Boolean? = null
+)
+
+// Edit authenticated user profile
+@JsonClass(generateAdapter = true)
+data class UpdateProfileRequest(
+  @Json(name = "name") val name: String? = null,
+  @Json(name = "bio") val bio: String? = null,
+  @Json(name = "company") val company: String? = null,
+  @Json(name = "location") val location: String? = null,
+  @Json(name = "blog") val blog: String? = null
+)
+
 
 
 
