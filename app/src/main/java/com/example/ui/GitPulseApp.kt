@@ -22,6 +22,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,12 +71,22 @@ sealed class Screen(
 
 @Composable
 fun GitPulseApp(
-  settingsRepository: SettingsRepository
+  settingsRepository: SettingsRepository,
+  deepLinkRoute: String? = null,
+  onDeepLinkConsumed: () -> Unit = {}
 ) {
   val navController = rememberNavController()
   val context = LocalContext.current
   val apiService = remember(settingsRepository) {
     GitHubApiService.create(tokenProvider = { settingsRepository.currentToken() })
+  }
+
+  LaunchedEffect(deepLinkRoute) {
+    val route = deepLinkRoute ?: return@LaunchedEffect
+    navController.navigate(route) {
+      launchSingleTop = true
+    }
+    onDeepLinkConsumed()
   }
   val aiRepository: AiRepository = remember { FirebaseAiRepository() }
   val database = remember(context) { BookmarkDatabase.getDatabase(context) }

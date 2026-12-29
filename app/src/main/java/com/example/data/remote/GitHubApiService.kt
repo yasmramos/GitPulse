@@ -5,11 +5,16 @@ import com.example.data.model.CreateGistRequest
 import com.example.data.model.CreateIssueRequest
 import com.example.data.model.CreatePullRequestBody
 import com.example.data.model.CreatePullReviewRequest
+import com.example.data.model.CreateReactionRequest
+import com.example.data.model.CreateRefRequest
 import com.example.data.model.CreateRepoRequest
+import com.example.data.model.DeleteFileRequest
 import com.example.data.model.GitHubBranch
 import com.example.data.model.GitHubCheckRunsResponse
 import com.example.data.model.GitHubCodeSearchResponse
+import com.example.data.model.GitHubCommitFull
 import com.example.data.model.GitHubCommitItem
+import com.example.data.model.GitHubCompareResponse
 import com.example.data.model.GitHubContentItem
 import com.example.data.model.GitHubEvent
 import com.example.data.model.GitHubGist
@@ -17,10 +22,12 @@ import com.example.data.model.GitHubIssue
 import com.example.data.model.GitHubIssueComment
 import com.example.data.model.GitHubIssueSearchResponse
 import com.example.data.model.GitHubLabel
+import com.example.data.model.GitHubMilestone
 import com.example.data.model.GitHubNotification
 import com.example.data.model.GitHubOrg
 import com.example.data.model.GitHubPullRequestDetail
 import com.example.data.model.GitHubPullRequestFile
+import com.example.data.model.GitHubReaction
 import com.example.data.model.GitHubRelease
 import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubUser
@@ -33,10 +40,12 @@ import com.example.data.model.MergePullResult
 import com.example.data.model.RateLimitResponse
 import com.example.data.model.ReadmeResponse
 import com.example.data.model.RepoSearchResponse
+import com.example.data.model.RequestReviewersRequest
 import com.example.data.model.SetLabelsRequest
 import com.example.data.model.SubscriptionResponse
 import com.example.data.model.UpdateFileRequest
 import com.example.data.model.UpdateFileResponse
+import com.example.data.model.UpdateIssueMetaRequest
 import com.example.data.model.UpdateIssueRequest
 import com.example.data.model.UpdateSubscriptionRequest
 import com.example.data.model.UserSearchResponse
@@ -51,6 +60,7 @@ import retrofit2.converter.moshi.MoshiConverterFactory
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
+import retrofit2.http.HTTP
 import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.PUT
@@ -445,6 +455,93 @@ interface GitHubApiService {
     @Path("issue_number") issueNumber: Int,
     @Body request: SetLabelsRequest
   ): List<GitHubLabel>
+
+  // Commit Detail & Branch Compare
+  @GET("repos/{owner}/{repo}/commits/{ref}")
+  suspend fun getCommitDetail(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("ref") ref: String
+  ): GitHubCommitFull
+
+  @GET("repos/{owner}/{repo}/compare/{baseHead}")
+  suspend fun compareBranches(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("baseHead", encoded = true) baseHead: String
+  ): GitHubCompareResponse
+
+  // Create Branch & Delete File
+  @POST("repos/{owner}/{repo}/git/refs")
+  suspend fun createGitRef(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Body request: CreateRefRequest
+  ): Response<Unit>
+
+  @HTTP(method = "DELETE", path = "repos/{owner}/{repo}/contents/{path}", hasBody = true)
+  suspend fun deleteFileContent(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("path", encoded = true) path: String,
+    @Body request: DeleteFileRequest
+  ): Response<Unit>
+
+  // Assignees, Milestones, Reviewers & Reactions
+  @GET("repos/{owner}/{repo}/assignees")
+  suspend fun getRepoAssignees(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Query("per_page") perPage: Int = 40
+  ): List<GitHubUser>
+
+  @GET("repos/{owner}/{repo}/milestones")
+  suspend fun getRepoMilestones(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Query("state") state: String = "open",
+    @Query("per_page") perPage: Int = 30
+  ): List<GitHubMilestone>
+
+  @PATCH("repos/{owner}/{repo}/issues/{issue_number}")
+  suspend fun updateIssueMeta(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("issue_number") issueNumber: Int,
+    @Body request: UpdateIssueMetaRequest
+  ): GitHubIssue
+
+  @POST("repos/{owner}/{repo}/pulls/{pull_number}/requested_reviewers")
+  suspend fun requestPullReviewers(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("pull_number") pullNumber: Int,
+    @Body request: RequestReviewersRequest
+  ): Response<Unit>
+
+  @GET("repos/{owner}/{repo}/issues/{issue_number}/reactions")
+  suspend fun getIssueReactions(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("issue_number") issueNumber: Int,
+    @Query("per_page") perPage: Int = 100
+  ): List<GitHubReaction>
+
+  @POST("repos/{owner}/{repo}/issues/{issue_number}/reactions")
+  suspend fun addIssueReaction(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("issue_number") issueNumber: Int,
+    @Body request: CreateReactionRequest
+  ): GitHubReaction
+
+  @POST("repos/{owner}/{repo}/issues/comments/{comment_id}/reactions")
+  suspend fun addCommentReaction(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("comment_id") commentId: Long,
+    @Body request: CreateReactionRequest
+  ): GitHubReaction
 
   companion object {
     private const val BASE_URL = "https://api.github.com/"

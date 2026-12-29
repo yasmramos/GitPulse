@@ -34,16 +34,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -88,6 +91,7 @@ import com.example.data.ai.AiRepository
 import com.example.data.ai.AiUiState
 import com.example.data.model.CreateCommentRequest
 import com.example.data.model.CreateIssueRequest
+import com.example.data.model.DeleteFileRequest
 import com.example.data.model.GitHubBranch
 import com.example.data.model.GitHubContentItem
 import com.example.data.model.GitHubIssue
@@ -119,6 +123,7 @@ fun CodeViewerSheet(
   branch: String = "",
   apiService: GitHubApiService? = null,
   onFileCommitted: (newContent: String, newSha: String?) -> Unit = { _, _ -> },
+  onFileDeleted: () -> Unit = {},
   onSelectSibling: (GitHubContentItem) -> Unit = {},
   onDismiss: () -> Unit
 ) {
@@ -126,6 +131,9 @@ fun CodeViewerSheet(
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var showAiExplanation by remember(fileName) { mutableStateOf(false) }
   var isEditing by remember(fileName) { mutableStateOf(false) }
+  var showDeleteDialog by remember(fileName) { mutableStateOf(false) }
+  var isDeleting by remember(fileName) { mutableStateOf(false) }
+  var deleteMessage by remember(fileName) { mutableStateOf("") }
   var editedContent by remember(fileName, content) { mutableStateOf(content.orEmpty()) }
   var commitMessage by remember(fileName) { mutableStateOf("") }
   var isCommitting by remember(fileName) { mutableStateOf(false) }
@@ -233,6 +241,18 @@ fun CodeViewerSheet(
                 contentDescription = stringResource(R.string.edit_file),
                 tint = if (isEditing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
               )
+            }
+            if (!isEditing) {
+              IconButton(
+                onClick = { showDeleteDialog = true },
+                modifier = Modifier.testTag("code_delete_btn")
+              ) {
+                Icon(
+                  imageVector = Icons.Default.Delete,
+                  contentDescription = stringResource(R.string.delete_file),
+                  tint = GithubRed
+                )
+              }
             }
           }
           if (!isEditing) {
@@ -560,6 +580,66 @@ fun CodeViewerSheet(
       }
     }
   }
+
+  if (showDeleteDialog && apiService != null && !fileSha.isNullOrBlank()) {
+    AlertDialog(
+      onDismissRequest = { if (!isDeleting) showDeleteDialog = false },
+      title = { Text(stringResource(R.string.delete_file)) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text("¿Eliminar \"$fileName\" de la rama $branch?")
+          OutlinedTextField(
+            value = deleteMessage,
+            onValueChange = { deleteMessage = it },
+            label = { Text("Mensaje del commit") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            if (isDeleting) return@Button
+            isDeleting = true
+            scope.launch {
+              try {
+                val msg = deleteMessage.trim().ifEmpty { "Delete ${fileName.substringAfterLast('/')}" }
+                val resp = apiService.deleteFileContent(
+                  owner = owner,
+                  repo = repoName,
+                  path = fileName,
+                  request = DeleteFileRequest(
+                    message = msg,
+                    sha = fileSha,
+                    branch = branch.takeIf { it.isNotBlank() }
+                  )
+                )
+                if (resp.isSuccessful) {
+                  showDeleteDialog = false
+                  Toast.makeText(context, "Archivo eliminado", Toast.LENGTH_SHORT).show()
+                  onFileDeleted()
+                } else {
+                  Toast.makeText(context, "No se pudo eliminar (${resp.code()})", Toast.LENGTH_SHORT).show()
+                }
+              } catch (e: Exception) {
+                Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+              } finally {
+                isDeleting = false
+              }
+            }
+          },
+          enabled = !isDeleting,
+          modifier = Modifier.testTag("confirm_delete_file_btn")
+        ) {
+          Text(if (isDeleting) "Eliminando…" else "Eliminar")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showDeleteDialog = false }, enabled = !isDeleting) { Text("Cancelar") }
+      }
+    )
+  }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -567,6 +647,8 @@ fun CodeViewerSheet(
 fun BranchPickerSheet(
   branches: List<GitHubBranch>,
   selectedBranch: String,
+  canCreateBranch: Boolean = false,
+  onCreateBranchClick: () -> Unit = {},
   onSelect: (String) -> Unit,
   onDismiss: () -> Unit
 ) {
@@ -576,12 +658,32 @@ fun BranchPickerSheet(
         .fillMaxWidth()
         .padding(bottom = 24.dp)
     ) {
-      Text(
-        text = "Seleccionar rama",
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
-      )
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+      ) {
+        Text(
+          text = "Seleccionar rama",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Bold
+        )
+        if (canCreateBranch) {
+          TextButton(
+            onClick = {
+              onDismiss()
+              onCreateBranchClick()
+            },
+            modifier = Modifier.testTag("open_create_branch_btn")
+          ) {
+            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(stringResource(R.string.new_branch))
+          }
+        }
+      }
       HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
       LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
         items(branches, key = { it.name }) { branch ->
@@ -646,6 +748,7 @@ fun IssueDetailSheet(
   onCommentPosted: () -> Unit,
   onStateChanged: (String) -> Unit = {},
   onLabelsUpdated: (List<GitHubLabel>) -> Unit = {},
+  onMetaUpdated: (GitHubIssue) -> Unit = {},
   onDismiss: () -> Unit
 ) {
   val context = LocalContext.current
@@ -654,7 +757,10 @@ fun IssueDetailSheet(
   var isLoading by remember(issue.id) { mutableStateOf(true) }
   var currentState by remember(issue.id) { mutableStateOf(issue.state) }
   var currentLabels by remember(issue.id) { mutableStateOf(issue.labels) }
+  var currentAssignees by remember(issue.id) { mutableStateOf(issue.assignees) }
+  var currentMilestone by remember(issue.id) { mutableStateOf(issue.milestone) }
   var showLabelsDialog by remember(issue.id) { mutableStateOf(false) }
+  var showMetaDialog by remember(issue.id) { mutableStateOf(false) }
   var isTogglingState by remember(issue.id) { mutableStateOf(false) }
   var newComment by remember { mutableStateOf("") }
   var isSending by remember { mutableStateOf(false) }
@@ -784,9 +890,26 @@ fun IssueDetailSheet(
               Spacer(modifier = Modifier.width(4.dp))
               Text(stringResource(R.string.edit_labels), style = MaterialTheme.typography.labelSmall)
             }
+            OutlinedButton(
+              onClick = { showMetaDialog = true },
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+              modifier = Modifier.testTag("issue_edit_meta_btn")
+            ) {
+              Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(14.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text(stringResource(R.string.edit_assignees_milestone), style = MaterialTheme.typography.labelSmall)
+            }
           }
         }
       }
+      Spacer(modifier = Modifier.height(6.dp))
+      ReactionBar(
+        owner = owner,
+        repoName = repoName,
+        issueNumber = issue.number,
+        hasToken = hasToken,
+        apiService = apiService
+      )
       Spacer(modifier = Modifier.height(6.dp))
       HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -933,6 +1056,24 @@ fun IssueDetailSheet(
         Toast.makeText(context, "Etiquetas actualizadas", Toast.LENGTH_SHORT).show()
       },
       onDismiss = { showLabelsDialog = false }
+    )
+  }
+
+  if (showMetaDialog) {
+    EditIssueMetaDialog(
+      owner = owner,
+      repoName = repoName,
+      issueNumber = issue.number,
+      currentAssignees = currentAssignees,
+      currentMilestone = currentMilestone,
+      apiService = apiService,
+      onSaved = { updated ->
+        currentAssignees = updated.assignees
+        currentMilestone = updated.milestone
+        onMetaUpdated(updated)
+        Toast.makeText(context, "Asignados y milestone actualizados", Toast.LENGTH_SHORT).show()
+      },
+      onDismiss = { showMetaDialog = false }
     )
   }
 }

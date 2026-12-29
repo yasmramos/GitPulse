@@ -108,6 +108,8 @@ data class GitHubIssue(
   @Json(name = "updated_at") val updatedAt: String? = null,
   @Json(name = "user") val user: GitHubUser? = null,
   @Json(name = "labels") val labels: List<GitHubLabel> = emptyList(),
+  @Json(name = "assignees") val assignees: List<GitHubUser> = emptyList(),
+  @Json(name = "milestone") val milestone: GitHubMilestone? = null,
   @Json(name = "pull_request") val pullRequest: GitHubPullRequestRef? = null,
   @Json(name = "repository_url") val repositoryUrl: String? = null
 ) {
@@ -137,9 +139,15 @@ data class CreateCommentRequest(
 )
 
 @JsonClass(generateAdapter = true)
+data class GitHubBranchCommitRef(
+  @Json(name = "sha") val sha: String
+)
+
+@JsonClass(generateAdapter = true)
 data class GitHubBranch(
   @Json(name = "name") val name: String,
-  @Json(name = "protected") val isProtected: Boolean = false
+  @Json(name = "protected") val isProtected: Boolean = false,
+  @Json(name = "commit") val commit: GitHubBranchCommitRef? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -172,7 +180,8 @@ data class GitHubRelease(
   @Json(name = "published_at") val publishedAt: String? = null,
   @Json(name = "prerelease") val isPrerelease: Boolean = false,
   @Json(name = "draft") val isDraft: Boolean = false,
-  @Json(name = "author") val author: GitHubUser? = null
+  @Json(name = "author") val author: GitHubUser? = null,
+  @Json(name = "assets") val assets: List<GitHubReleaseAsset> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)
@@ -569,7 +578,7 @@ data class CreateGistRequest(
 data class UpdateFileRequest(
   @Json(name = "message") val message: String,
   @Json(name = "content") val content: String, // Base64
-  @Json(name = "sha") val sha: String,
+  @Json(name = "sha") val sha: String? = null,
   @Json(name = "branch") val branch: String? = null
 )
 
@@ -619,3 +628,89 @@ data class CreatePullRequestBody(
 data class SetLabelsRequest(
   @Json(name = "labels") val labels: List<String>
 )
+
+// Milestones & Release Assets
+@JsonClass(generateAdapter = true)
+data class GitHubMilestone(
+  @Json(name = "number") val number: Int,
+  @Json(name = "title") val title: String,
+  @Json(name = "state") val state: String = "open",
+  @Json(name = "due_on") val dueOn: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubReleaseAsset(
+  @Json(name = "id") val id: Long,
+  @Json(name = "name") val name: String,
+  @Json(name = "size") val size: Long = 0L,
+  @Json(name = "download_count") val downloadCount: Int = 0,
+  @Json(name = "browser_download_url") val browserDownloadUrl: String
+)
+
+// Commit Detail & Branch Compare
+@JsonClass(generateAdapter = true)
+data class GitHubCommitStats(
+  @Json(name = "total") val total: Int = 0,
+  @Json(name = "additions") val additions: Int = 0,
+  @Json(name = "deletions") val deletions: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubCommitFull(
+  @Json(name = "sha") val sha: String,
+  @Json(name = "html_url") val htmlUrl: String,
+  @Json(name = "commit") val commit: GitHubCommitDetail,
+  @Json(name = "author") val author: GitHubUser? = null,
+  @Json(name = "stats") val stats: GitHubCommitStats? = null,
+  @Json(name = "files") val files: List<GitHubPullRequestFile> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubCompareResponse(
+  @Json(name = "status") val status: String = "",
+  @Json(name = "ahead_by") val aheadBy: Int = 0,
+  @Json(name = "behind_by") val behindBy: Int = 0,
+  @Json(name = "total_commits") val totalCommits: Int = 0,
+  @Json(name = "html_url") val htmlUrl: String? = null,
+  @Json(name = "commits") val commits: List<GitHubCommitItem> = emptyList(),
+  @Json(name = "files") val files: List<GitHubPullRequestFile> = emptyList()
+)
+
+// Branch creation & file deletion
+@JsonClass(generateAdapter = true)
+data class CreateRefRequest(
+  @Json(name = "ref") val ref: String, // e.g. "refs/heads/feature-x"
+  @Json(name = "sha") val sha: String
+)
+
+@JsonClass(generateAdapter = true)
+data class DeleteFileRequest(
+  @Json(name = "message") val message: String,
+  @Json(name = "sha") val sha: String,
+  @Json(name = "branch") val branch: String? = null
+)
+
+// Assignees, Milestones, Reviewers & Reactions
+@JsonClass(generateAdapter = true)
+data class UpdateIssueMetaRequest(
+  @Json(name = "assignees") val assignees: List<String>? = null,
+  @Json(name = "milestone") val milestone: Int? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class RequestReviewersRequest(
+  @Json(name = "reviewers") val reviewers: List<String>
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubReaction(
+  @Json(name = "id") val id: Long,
+  @Json(name = "content") val content: String, // +1, -1, laugh, hooray, confused, heart, rocket, eyes
+  @Json(name = "user") val user: GitHubUser? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateReactionRequest(
+  @Json(name = "content") val content: String
+)
+

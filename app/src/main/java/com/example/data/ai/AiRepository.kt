@@ -113,6 +113,18 @@ interface AiRepository {
     headBranch: String,
     notes: String
   ): Flow<AiUiState>
+
+  fun explainCommitDiffStream(
+    repoName: String,
+    commitTitle: String,
+    diffSummary: String
+  ): Flow<AiUiState>
+
+  fun summarizeReleaseNotesStream(
+    repoName: String,
+    tagName: String,
+    releaseBody: String
+  ): Flow<AiUiState>
 }
 
 class FirebaseAiRepository : AiRepository {
@@ -508,6 +520,43 @@ class FirebaseAiRepository : AiRepository {
       timeoutMessage = "Tiempo de espera agotado al redactar el PR.",
       fallbackError = "No se pudo redactar la descripción del PR.",
       logLabel = "Draft PR"
+    )
+  }
+
+  override fun explainCommitDiffStream(
+    repoName: String,
+    commitTitle: String,
+    diffSummary: String
+  ): Flow<AiUiState> {
+    val prompt = """
+      Eres un desarrollador senior en GitPulse. Explica de forma clara y concisa en español (con viñetas Markdown) qué cambia este commit en '$repoName', cuál es su impacto y si ves algún riesgo o mejora.
+      Mensaje: $commitTitle
+      Extracto de diff:
+      ${diffSummary.take(4500)}
+    """.trimIndent()
+    return streamPrompt(
+      prompt = prompt,
+      timeoutMessage = "Tiempo de espera agotado al explicar el commit.",
+      fallbackError = "No se pudo explicar el commit con IA.",
+      logLabel = "Explain commit"
+    )
+  }
+
+  override fun summarizeReleaseNotesStream(
+    repoName: String,
+    tagName: String,
+    releaseBody: String
+  ): Flow<AiUiState> {
+    val prompt = """
+      Resume en español (máximo 6 viñetas claras en Markdown) las novedades principales, correcciones y cambios importantes (breaking changes) de la release '$tagName' de '$repoName'.
+      Notas originales:
+      ${releaseBody.take(4500)}
+    """.trimIndent()
+    return streamPrompt(
+      prompt = prompt,
+      timeoutMessage = "Tiempo de espera agotado al resumir la release.",
+      fallbackError = "No se pudo resumir la release con IA.",
+      logLabel = "Summarize release"
     )
   }
 }

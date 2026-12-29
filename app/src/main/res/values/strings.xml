@@ -101,4 +101,12 @@
     <string name="new_pr">Nuevo PR</string>
     <string name="edit_labels">Etiquetas</string>
     <string name="settings_alerts_title">Alertas de notificaciones</string>
+    <string name="compare_branches">Comparar ramas</string>
+    <string name="new_branch">Nueva rama</string>
+    <string name="new_file">Nuevo archivo</string>
+    <string name="delete_file">Eliminar archivo</string>
+    <string name="explain_commit_ai">Explicar cambio con IA</string>
+    <string name="summarize_release_ai">Resumir con IA</string>
+    <string name="edit_assignees_milestone">Asignados y milestone</string>
+    <string name="request_reviewers">Revisores</string>
 </resources>

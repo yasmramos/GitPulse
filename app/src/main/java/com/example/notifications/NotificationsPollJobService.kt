@@ -92,16 +92,29 @@ object NotificationsScheduler {
       postSystemNotification(
         context = context,
         title = if (unread.size == 1) newest.repository.fullName else "${unread.size} notificaciones en GitHub",
-        body = newest.subject.title
+        body = newest.subject.title,
+        repoOwner = newest.repository.owner.login,
+        repoName = newest.repository.name
       )
     }
     return unread.size
   }
 
-  private fun postSystemNotification(context: Context, title: String, body: String) {
+  const val EXTRA_REPO_OWNER = "open_repo_owner"
+  const val EXTRA_REPO_NAME = "open_repo_name"
+
+  private fun postSystemNotification(
+    context: Context,
+    title: String,
+    body: String,
+    repoOwner: String,
+    repoName: String
+  ) {
     ensureChannel(context)
     val launchIntent = Intent(context, MainActivity::class.java).apply {
-      flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+      flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+      putExtra(EXTRA_REPO_OWNER, repoOwner)
+      putExtra(EXTRA_REPO_NAME, repoName)
     }
     val pending = PendingIntent.getActivity(
       context,

@@ -35,6 +35,8 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -107,6 +109,7 @@ fun PullRequestDetailSheet(
   onCommentPosted: () -> Unit,
   onStateChanged: (String) -> Unit,
   onLabelsUpdated: (List<GitHubLabel>) -> Unit = {},
+  onMetaUpdated: (GitHubIssue) -> Unit = {},
   onDismiss: () -> Unit
 ) {
   val context = LocalContext.current
@@ -120,6 +123,8 @@ fun PullRequestDetailSheet(
   var comments by remember(issue.id) { mutableStateOf<List<GitHubIssueComment>>(emptyList()) }
   var currentState by remember(issue.id) { mutableStateOf(issue.state) }
   var currentLabels by remember(issue.id) { mutableStateOf(issue.labels) }
+  var currentAssignees by remember(issue.id) { mutableStateOf(issue.assignees) }
+  var currentMilestone by remember(issue.id) { mutableStateOf(issue.milestone) }
 
   var isLoading by remember(issue.id) { mutableStateOf(true) }
   var isChecksLoading by remember(issue.id) { mutableStateOf(false) }
@@ -132,6 +137,8 @@ fun PullRequestDetailSheet(
   var showReviewDialog by remember { mutableStateOf(false) }
   var showMergeDialog by remember { mutableStateOf(false) }
   var showLabelsDialog by remember { mutableStateOf(false) }
+  var showMetaDialog by remember { mutableStateOf(false) }
+  var showReviewersDialog by remember { mutableStateOf(false) }
 
   LaunchedEffect(issue.id) {
     isLoading = true
@@ -446,9 +453,33 @@ fun PullRequestDetailSheet(
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(stringResource(R.string.edit_labels), style = MaterialTheme.typography.labelSmall)
                   }
+                  OutlinedButton(
+                    onClick = { showMetaDialog = true },
+                    modifier = Modifier.testTag("pr_edit_meta_btn")
+                  ) {
+                    Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(stringResource(R.string.edit_assignees_milestone), style = MaterialTheme.typography.labelSmall)
+                  }
+                  OutlinedButton(
+                    onClick = { showReviewersDialog = true },
+                    modifier = Modifier.testTag("pr_request_reviewers_btn")
+                  ) {
+                    Icon(Icons.Default.RateReview, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(stringResource(R.string.request_reviewers), style = MaterialTheme.typography.labelSmall)
+                  }
                 }
               }
             }
+
+            ReactionBar(
+              owner = owner,
+              repoName = repoName,
+              issueNumber = issue.number,
+              hasToken = hasToken,
+              apiService = apiService
+            )
 
             when (val st = aiReviewState) {
               is AiUiState.Loading -> LinearAiNotice("Analizando diff y contexto del PR…")
@@ -675,6 +706,37 @@ fun PullRequestDetailSheet(
       onDismiss = { showLabelsDialog = false }
     )
   }
+
+  if (showMetaDialog) {
+    EditIssueMetaDialog(
+      owner = owner,
+      repoName = repoName,
+      issueNumber = issue.number,
+      currentAssignees = currentAssignees,
+      currentMilestone = currentMilestone,
+      apiService = apiService,
+      onSaved = { updated ->
+        currentAssignees = updated.assignees
+        currentMilestone = updated.milestone
+        onMetaUpdated(updated)
+        Toast.makeText(context, "Asignados y milestone actualizados", Toast.LENGTH_SHORT).show()
+      },
+      onDismiss = { showMetaDialog = false }
+    )
+  }
+
+  if (showReviewersDialog) {
+    RequestReviewersDialog(
+      owner = owner,
+      repoName = repoName,
+      prNumber = issue.number,
+      apiService = apiService,
+      onRequested = { list ->
+        Toast.makeText(context, "Revisión solicitada a ${list.joinToString(", ") { "@$it" }}", Toast.LENGTH_SHORT).show()
+      },
+      onDismiss = { showReviewersDialog = false }
+    )
+  }
 }
 
 @Composable
@@ -690,7 +752,7 @@ private fun LinearAiNotice(text: String) {
 }
 
 @Composable
-private fun DiffFileCard(file: GitHubPullRequestFile) {
+internal fun DiffFileCard(file: GitHubPullRequestFile) {
   var expanded by remember(file.filename) { mutableStateOf(file.patch != null && file.changes <= 120) }
   val statusColor = when (file.status) {
     "added" -> GithubGreenLight

@@ -24,8 +24,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Commit
+import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material3.Card
@@ -35,17 +38,29 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.R
+import com.example.data.ai.AiRepository
+import com.example.data.ai.AiUiState
 import com.example.data.model.GitHubCommitItem
 import com.example.data.model.GitHubRelease
 import com.example.data.util.GitHubFormatters
@@ -55,6 +70,7 @@ import com.example.ui.components.MarkdownView
 import com.example.ui.theme.GithubAmber
 import com.example.ui.theme.GithubGreenLight
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import kotlinx.coroutines.launch
 
 @Composable
 fun CommitsTabContent(
@@ -62,117 +78,149 @@ fun CommitsTabContent(
   commits: List<GitHubCommitItem>,
   isLoading: Boolean,
   error: String?,
+  canCompareBranches: Boolean = false,
+  onCompareBranches: () -> Unit = {},
+  onCommitClick: (String) -> Unit = {},
   onRetry: () -> Unit
 ) {
   val context = LocalContext.current
-  when {
-    isLoading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-      CircularProgressIndicator()
-    }
-    error != null -> ErrorStateView(message = error, onRetry = onRetry)
-    commits.isEmpty() -> EmptyStateView(
-      icon = Icons.Default.Commit,
-      title = "Sin commits",
-      subtitle = "No hay commits recientes en la rama $branch."
-    )
-    else -> LazyColumn(
-      modifier = Modifier.fillMaxSize(),
-      contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-      items(commits, key = { it.sha }) { item ->
-        val headline = item.commit.message.lineSequence().firstOrNull().orEmpty()
-        val shortSha = item.sha.take(7)
-        val authorName = item.author?.login ?: item.commit.author?.name ?: "Autor"
-        val rel = GitHubFormatters.formatRelativeTime(item.commit.author?.date)
-
-        Card(
-          modifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
-            .clickable {
-              context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.htmlUrl)))
-            },
-          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+  Column(modifier = Modifier.fillMaxSize()) {
+    if (canCompareBranches) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+      ) {
+        Text(
+          text = "Rama: $branch",
+          style = MaterialTheme.typography.labelSmall,
+          fontFamily = JetBrainsMonoFontFamily,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f)
+        )
+        OutlinedButton(
+          onClick = onCompareBranches,
+          modifier = Modifier.testTag("compare_branches_btn")
         ) {
-          Row(
+          Icon(Icons.Default.CompareArrows, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(stringResource(R.string.compare_branches), style = MaterialTheme.typography.labelSmall)
+        }
+      }
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    }
+
+    when {
+      isLoading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator()
+      }
+      error != null -> ErrorStateView(message = error, onRetry = onRetry)
+      commits.isEmpty() -> EmptyStateView(
+        icon = Icons.Default.Commit,
+        title = "Sin commits",
+        subtitle = "No hay commits recientes en la rama $branch."
+      )
+      else -> LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        items(commits, key = { it.sha }) { item ->
+          val headline = item.commit.message.lineSequence().firstOrNull().orEmpty()
+          val shortSha = item.sha.take(7)
+          val authorName = item.author?.login ?: item.commit.author?.name ?: "Autor"
+          val rel = GitHubFormatters.formatRelativeTime(item.commit.author?.date)
+
+          Card(
             modifier = Modifier
               .fillMaxWidth()
-              .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+              .clip(MaterialTheme.shapes.medium)
+              .clickable { onCommitClick(item.sha) },
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
           ) {
-            if (!item.author?.avatarUrl.isNullOrEmpty()) {
-              AsyncImage(
-                model = item.author?.avatarUrl,
-                contentDescription = authorName,
-                modifier = Modifier
-                  .size(32.dp)
-                  .clip(CircleShape)
-              )
-            } else {
-              Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.size(32.dp)
-              ) {
-                Icon(
-                  Icons.Default.Commit,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.padding(6.dp)
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              if (!item.author?.avatarUrl.isNullOrEmpty()) {
+                AsyncImage(
+                  model = item.author?.avatarUrl,
+                  contentDescription = authorName,
+                  modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
                 )
-              }
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = headline,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-              )
-              Spacer(modifier = Modifier.height(4.dp))
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-              ) {
+              } else {
                 Surface(
-                  shape = MaterialTheme.shapes.small,
-                  color = MaterialTheme.colorScheme.primaryContainer
+                  shape = CircleShape,
+                  color = MaterialTheme.colorScheme.surfaceVariant,
+                  modifier = Modifier.size(32.dp)
                 ) {
-                  Text(
-                    text = shortSha,
-                    fontFamily = JetBrainsMonoFontFamily,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                  Icon(
+                    Icons.Default.Commit,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(6.dp)
                   )
                 }
+              }
+              Spacer(modifier = Modifier.width(12.dp))
+              Column(modifier = Modifier.weight(1f)) {
                 Text(
-                  text = "$authorName${if (rel.isNotEmpty()) " · $rel" else ""}",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  maxLines = 1,
+                  text = headline,
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                  maxLines = 2,
                   overflow = TextOverflow.Ellipsis
                 )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                  Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.primaryContainer
+                  ) {
+                    Text(
+                      text = shortSha,
+                      fontFamily = JetBrainsMonoFontFamily,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onPrimaryContainer,
+                      modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                  }
+                  Text(
+                    text = "$authorName${if (rel.isNotEmpty()) " · $rel" else ""}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
+                }
               }
-            }
-            IconButton(
-              onClick = {
-                val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clip.setPrimaryClip(ClipData.newPlainText("SHA", item.sha))
-                Toast.makeText(context, "SHA $shortSha copiado", Toast.LENGTH_SHORT).show()
+              IconButton(
+                onClick = {
+                  val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                  clip.setPrimaryClip(ClipData.newPlainText("SHA", item.sha))
+                  Toast.makeText(context, "SHA $shortSha copiado", Toast.LENGTH_SHORT).show()
+                }
+              ) {
+                Icon(
+                  Icons.Default.ContentCopy,
+                  contentDescription = "Copiar SHA",
+                  modifier = Modifier.size(18.dp),
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
               }
-            ) {
-              Icon(
-                Icons.Default.ContentCopy,
-                contentDescription = "Copiar SHA",
-                modifier = Modifier.size(18.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-              )
             }
           }
         }
@@ -186,9 +234,14 @@ fun ReleasesTabContent(
   releases: List<GitHubRelease>,
   isLoading: Boolean,
   error: String?,
+  repoFullName: String = "",
+  aiRepository: AiRepository? = null,
   onRetry: () -> Unit
 ) {
   val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  var aiSummaries by remember { mutableStateOf<Map<Long, AiUiState>>(emptyMap()) }
+
   when {
     isLoading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
       CircularProgressIndicator()
@@ -206,6 +259,8 @@ fun ReleasesTabContent(
     ) {
       items(releases, key = { it.id }) { release ->
         val relDate = GitHubFormatters.formatRelativeTime(release.publishedAt)
+        val summaryState = aiSummaries[release.id] ?: AiUiState.Idle
+
         Card(
           modifier = Modifier.fillMaxWidth(),
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -288,11 +343,104 @@ fun ReleasesTabContent(
               }
             }
 
+            if (!release.body.isNullOrBlank() && aiRepository != null) {
+              Spacer(modifier = Modifier.height(6.dp))
+              TextButton(
+                onClick = {
+                  if (summaryState is AiUiState.Loading || summaryState is AiUiState.Streaming) return@TextButton
+                  scope.launch {
+                    aiRepository.summarizeReleaseNotesStream(
+                      repoName = repoFullName,
+                      tagName = release.tagName,
+                      releaseBody = release.body
+                    ).collect { st ->
+                      aiSummaries = aiSummaries + (release.id to st)
+                    }
+                  }
+                },
+                enabled = summaryState !is AiUiState.Loading && summaryState !is AiUiState.Streaming
+              ) {
+                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                  if (summaryState is AiUiState.Loading || summaryState is AiUiState.Streaming) "Resumiendo con Gemini…"
+                  else stringResource(R.string.summarize_release_ai)
+                )
+              }
+
+              when (summaryState) {
+                is AiUiState.Streaming -> Surface(
+                  shape = MaterialTheme.shapes.small,
+                  color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                  modifier = Modifier.fillMaxWidth()
+                ) {
+                  MarkdownView(content = summaryState.text, modifier = Modifier.padding(10.dp))
+                }
+                is AiUiState.Success -> Surface(
+                  shape = MaterialTheme.shapes.small,
+                  color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                  modifier = Modifier.fillMaxWidth()
+                ) {
+                  MarkdownView(content = summaryState.text, modifier = Modifier.padding(10.dp))
+                }
+                is AiUiState.Error -> Text(
+                  summaryState.message,
+                  color = MaterialTheme.colorScheme.error,
+                  style = MaterialTheme.typography.bodySmall
+                )
+                else -> Unit
+              }
+            }
+
             if (!release.body.isNullOrBlank()) {
               Spacer(modifier = Modifier.height(10.dp))
               HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
               Spacer(modifier = Modifier.height(10.dp))
               MarkdownView(content = release.body.take(2000))
+            }
+
+            if (release.assets.isNotEmpty()) {
+              Spacer(modifier = Modifier.height(10.dp))
+              HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+              Spacer(modifier = Modifier.height(8.dp))
+              Text(
+                text = "Archivos (${release.assets.size})",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+              Spacer(modifier = Modifier.height(4.dp))
+              release.assets.take(8).forEach { asset ->
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable {
+                      context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(asset.browserDownloadUrl)))
+                    }
+                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  Icon(Icons.Default.Download, contentDescription = "Descargar", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                  Spacer(modifier = Modifier.width(8.dp))
+                  Text(
+                    text = asset.name,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                  )
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text(
+                    text = GitHubFormatters.formatBytes(asset.size),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                  )
+                }
+              }
             }
           }
         }
@@ -300,3 +448,4 @@ fun ReleasesTabContent(
     }
   }
 }
+

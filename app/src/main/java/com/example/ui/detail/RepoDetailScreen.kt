@@ -161,6 +161,8 @@ fun RepoDetailScreen(
   var selectedBranch by remember { mutableStateOf("main") }
   var branches by remember { mutableStateOf<List<GitHubBranch>>(emptyList()) }
   var showBranchPicker by remember { mutableStateOf(false) }
+  var showCreateBranchDialog by remember { mutableStateOf(false) }
+  var showCompareBranchesSheet by remember { mutableStateOf(false) }
 
   // Code Explorer State
   var currentPath by remember { mutableStateOf("") }
@@ -172,6 +174,7 @@ fun RepoDetailScreen(
   var viewingFileSha by remember { mutableStateOf<String?>(null) }
   var viewingSearchHint by remember { mutableStateOf("") }
   var isFileLoading by remember { mutableStateOf(false) }
+  var showCreateFileDialog by remember { mutableStateOf(false) }
 
   // Repo Code Search State
   var showCodeSearch by remember { mutableStateOf(false) }
@@ -185,6 +188,7 @@ fun RepoDetailScreen(
   var commits by remember { mutableStateOf<List<GitHubCommitItem>>(emptyList()) }
   var isCommitsLoading by remember { mutableStateOf(false) }
   var commitsError by remember { mutableStateOf<String?>(null) }
+  var selectedCommitSha by remember { mutableStateOf<String?>(null) }
 
   // Issues & PRs State
   var issueState by remember { mutableStateOf("open") }
@@ -818,6 +822,18 @@ fun RepoDetailScreen(
                         }
                       ) { Text("Subir") }
                     }
+                    if (!showCodeSearch && hasToken) {
+                      IconButton(
+                        onClick = { showCreateFileDialog = true },
+                        modifier = Modifier.testTag("repo_create_file_btn")
+                      ) {
+                        Icon(
+                          imageVector = Icons.Default.Add,
+                          contentDescription = stringResource(R.string.new_file),
+                          tint = MaterialTheme.colorScheme.primary
+                        )
+                      }
+                    }
                     IconButton(
                       onClick = {
                         showCodeSearch = !showCodeSearch
@@ -973,6 +989,9 @@ fun RepoDetailScreen(
                 commits = commits,
                 isLoading = isCommitsLoading,
                 error = commitsError,
+                canCompareBranches = branches.size >= 2,
+                onCompareBranches = { showCompareBranchesSheet = true },
+                onCommitClick = { sha -> selectedCommitSha = sha },
                 onRetry = { loadCommits() }
               )
 
@@ -1115,6 +1134,8 @@ fun RepoDetailScreen(
                 releases = releases,
                 isLoading = isReleasesLoading,
                 error = releasesError,
+                repoFullName = "$owner/$repoName",
+                aiRepository = aiRepository,
                 onRetry = { loadReleases() }
               )
 
@@ -1200,6 +1221,12 @@ fun RepoDetailScreen(
           readmeCache.save(owner, repoName, newContent)
         }
       },
+      onFileDeleted = {
+        viewingFileName = null
+        viewingFileSha = null
+        viewingSearchHint = ""
+        loadContents(currentPath)
+      },
       onSelectSibling = { sibling -> openFile(sibling) },
       onDismiss = {
         viewingFileName = null
@@ -1213,6 +1240,8 @@ fun RepoDetailScreen(
     BranchPickerSheet(
       branches = branches,
       selectedBranch = selectedBranch,
+      canCreateBranch = hasToken,
+      onCreateBranchClick = { showCreateBranchDialog = true },
       onSelect = { branch ->
         if (branch != selectedBranch) {
           selectedBranch = branch
@@ -1244,6 +1273,10 @@ fun RepoDetailScreen(
       }
       selectedIssue = issue.copy(labels = updatedLabels)
     }
+    val handleMetaUpdated: (GitHubIssue) -> Unit = { updated ->
+      issues = issues.map { if (it.id == updated.id) updated else it }
+      selectedIssue = updated
+    }
     if (issue.isPullRequest) {
       PullRequestDetailSheet(
         owner = owner,
@@ -1255,6 +1288,7 @@ fun RepoDetailScreen(
         onCommentPosted = handleCommentPosted,
         onStateChanged = handleStateChanged,
         onLabelsUpdated = handleLabelsUpdated,
+        onMetaUpdated = handleMetaUpdated,
         onDismiss = { selectedIssue = null }
       )
     } else {
@@ -1267,6 +1301,7 @@ fun RepoDetailScreen(
         onCommentPosted = handleCommentPosted,
         onStateChanged = handleStateChanged,
         onLabelsUpdated = handleLabelsUpdated,
+        onMetaUpdated = handleMetaUpdated,
         onDismiss = { selectedIssue = null }
       )
     }
@@ -1323,6 +1358,69 @@ fun RepoDetailScreen(
           Text("Cancelar")
         }
       }
+    )
+  }
+
+  selectedCommitSha?.let { sha ->
+    CommitDiffSheet(
+      owner = owner,
+      repoName = repoName,
+      sha = sha,
+      apiService = apiService,
+      aiRepository = aiRepository,
+      onDismiss = { selectedCommitSha = null }
+    )
+  }
+
+  if (showCompareBranchesSheet && branches.size >= 2) {
+    CompareBranchesSheet(
+      owner = owner,
+      repoName = repoName,
+      branches = branches,
+      defaultBase = selectedBranch,
+      apiService = apiService,
+      onOpenCommit = { sha ->
+        showCompareBranchesSheet = false
+        selectedCommitSha = sha
+      },
+      onDismiss = { showCompareBranchesSheet = false }
+    )
+  }
+
+  if (showCreateBranchDialog) {
+    CreateBranchDialog(
+      owner = owner,
+      repoName = repoName,
+      branches = branches,
+      defaultSource = selectedBranch,
+      apiService = apiService,
+      onCreated = { newBranch ->
+        Toast.makeText(context, "Rama \"$newBranch\" creada", Toast.LENGTH_SHORT).show()
+        selectedBranch = newBranch
+        scope.launch {
+          try {
+            branches = apiService.getBranches(owner, repoName)
+          } catch (_: Exception) { }
+        }
+        loadContents("", branch = newBranch)
+        loadCommits(branch = newBranch)
+      },
+      onDismiss = { showCreateBranchDialog = false }
+    )
+  }
+
+  if (showCreateFileDialog) {
+    CreateFileDialog(
+      owner = owner,
+      repoName = repoName,
+      branch = selectedBranch,
+      initialFolder = currentPath,
+      apiService = apiService,
+      onCreated = { createdPath ->
+        Toast.makeText(context, "Archivo \"$createdPath\" creado", Toast.LENGTH_SHORT).show()
+        loadContents(currentPath)
+      },
+      onDismiss = { showCreateFileDialog = false }
     )
   }
 }
