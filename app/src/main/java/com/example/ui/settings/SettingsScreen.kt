@@ -153,6 +153,8 @@ fun SettingsScreen(
   fun invalidateAccountCaches() {
     GitHubCacheManager.clearHttpCache(context)
     snapshotCache.clear()
+    // READMEs of private repositories must not survive a logout or account switch.
+    readmeCache.clear()
     refreshCacheStats()
   }
 
@@ -544,7 +546,10 @@ fun SettingsScreen(
                     modifier = Modifier.weight(1f)
                   )
                   IconButton(
-                    onClick = { settingsRepository.removeAccount(acc.token) }
+                    onClick = {
+                      settingsRepository.removeAccount(acc.token)
+                      if (isActive) invalidateAccountCaches()
+                    }
                   ) {
                     Icon(
                       Icons.Default.Delete,

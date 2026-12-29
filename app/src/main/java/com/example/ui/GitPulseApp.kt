@@ -55,6 +55,7 @@ import com.example.data.model.GitHubRepo
 import com.example.data.remote.GitHubApiService
 import com.example.notifications.AppShortcutsManager
 import com.example.notifications.GitPulseWidgetProvider
+import com.example.notifications.NotificationsScheduler
 import com.example.ui.ai.AiHubScreen
 import com.example.ui.bookmarks.BookmarksScreen
 import com.example.ui.detail.RepoDetailScreen
@@ -102,6 +103,16 @@ fun GitPulseApp(
   LaunchedEffect(recentRepos) {
     AppShortcutsManager.syncDynamicShortcuts(context, recentRepos)
     GitPulseWidgetProvider.requestRefresh(context)
+  }
+
+  // Re-register the polling job on every launch so a force-stop or cleared job heals itself.
+  val notificationsEnabled by settingsRepository.notificationsEnabled.collectAsStateWithLifecycle()
+  LaunchedEffect(notificationsEnabled) {
+    if (notificationsEnabled) {
+      NotificationsScheduler.schedule(context)
+    } else {
+      NotificationsScheduler.cancel(context)
+    }
   }
 
   LaunchedEffect(deepLinkRoute) {
