@@ -146,6 +146,7 @@ fun CodeViewerSheet(
   onDismiss: () -> Unit
 ) {
   val context = LocalContext.current
+  val copiedToast = stringResource(R.string.copied_toast)
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var showAiExplanation by remember(fileName) { mutableStateOf(false) }
   var showHistory by remember(fileName) { mutableStateOf(false) }
@@ -487,7 +488,7 @@ fun CodeViewerSheet(
               onClick = {
                 val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clip.setPrimaryClip(ClipData.newPlainText(fileName, content.orEmpty()))
-                Toast.makeText(context, context.getString(R.string.copied_toast), Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, copiedToast, Toast.LENGTH_SHORT).show()
               }
             ) {
               Icon(Icons.Default.ContentCopy, contentDescription = stringResource(R.string.copy_code))

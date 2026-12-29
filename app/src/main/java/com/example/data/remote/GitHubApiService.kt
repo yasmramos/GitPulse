@@ -995,6 +995,11 @@ interface GitHubApiService {
     private const val CACHE_SIZE_BYTES = 50L * 1024L * 1024L
     private const val MAX_STALE_SECONDS = 7 * 24 * 60 * 60
 
+    internal val TOKEN_HOSTS = setOf("api.github.com", "uploads.github.com")
+
+    internal fun shouldSendToken(host: String, token: String): Boolean =
+      token.isNotBlank() && host in TOKEN_HOSTS
+
     fun create(
       tokenProvider: () -> String,
       cacheDir: File? = null,
@@ -1024,7 +1029,7 @@ interface GitHubApiService {
           .header("User-Agent", "GitPulse-Android/1.2")
           .header("X-GitHub-Api-Version", "2022-11-28")
         val token = tokenProvider().trim()
-        if (token.isNotEmpty() && request.url.host.endsWith("github.com")) {
+        if (shouldSendToken(request.url.host, token)) {
           builder.header("Authorization", "Bearer $token")
         }
 
@@ -1055,19 +1060,8 @@ interface GitHubApiService {
           if (!request.method.equals("GET", ignoreCase = true) || !response.isSuccessful) {
             return@addNetworkInterceptor response
           }
-          val path = request.url.encodedPath
-          val maxAgeSeconds = when {
-            path.endsWith("/notifications") ||
-              path.endsWith("/rate_limit") ||
-              path.endsWith("/user") ||
-              path.contains("/events") ||
-              path.contains("/actions/runs") -> 20
-            path.contains("/commits/") ||
-              path.contains("/git/trees/") ||
-              path.contains("/compare/") ||
-              path.contains("/releases") -> 300
-            else -> 120
-          }
+          val maxAgeSeconds = HttpCachePolicy.maxAgeSeconds(request.url.encodedPath)
+            ?: return@addNetworkInterceptor response
           val visibility = if (request.header("Authorization") != null) "private" else "public"
           response.newBuilder()
             .removeHeader("Pragma")

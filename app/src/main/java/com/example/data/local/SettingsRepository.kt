@@ -56,7 +56,35 @@ class SettingsRepository(context: Context) {
     Context.MODE_PRIVATE
   )
 
-  private val _token = MutableStateFlow(prefs.getString(KEY_GITHUB_PAT, "").orEmpty())
+  // Credentials live in a dedicated file excluded from cloud backup and device transfer.
+  private val secretPrefs = context.applicationContext.getSharedPreferences(
+    SECRET_PREFS_NAME,
+    Context.MODE_PRIVATE
+  )
+
+  init {
+    migrateLegacySecrets()
+  }
+
+  private fun migrateLegacySecrets() {
+    val legacyKeys = listOf(KEY_GITHUB_PAT, KEY_SAVED_ACCOUNTS, KEY_OAUTH_CLIENT_ID)
+    val legacy = legacyKeys
+      .associateWith { prefs.getString(it, null) }
+      .filterValues { !it.isNullOrEmpty() }
+    if (legacy.isEmpty()) return
+
+    val secretEditor = secretPrefs.edit()
+    legacy.forEach { (key, value) ->
+      if (!secretPrefs.contains(key)) secretEditor.putString(key, value)
+    }
+    secretEditor.apply()
+
+    val legacyEditor = prefs.edit()
+    legacy.keys.forEach { legacyEditor.remove(it) }
+    legacyEditor.apply()
+  }
+
+  private val _token = MutableStateFlow(secretPrefs.getString(KEY_GITHUB_PAT, "").orEmpty())
   val token: StateFlow<String> = _token.asStateFlow()
 
   private val _themeMode = MutableStateFlow(
@@ -98,24 +126,24 @@ class SettingsRepository(context: Context) {
 
   fun saveToken(newToken: String) {
     val clean = newToken.trim()
-    prefs.edit().putString(KEY_GITHUB_PAT, clean).apply()
+    secretPrefs.edit().putString(KEY_GITHUB_PAT, clean).apply()
     _token.value = clean
   }
 
   fun clearToken() {
-    prefs.edit().remove(KEY_GITHUB_PAT).apply()
+    secretPrefs.edit().remove(KEY_GITHUB_PAT).apply()
     _token.value = ""
   }
 
   fun currentOAuthClientId(): String =
-    prefs.getString(KEY_OAUTH_CLIENT_ID, "").orEmpty().trim()
+    secretPrefs.getString(KEY_OAUTH_CLIENT_ID, "").orEmpty().trim()
 
   fun saveOAuthClientId(clientId: String) {
     val clean = clientId.trim()
     if (clean.isEmpty()) {
-      prefs.edit().remove(KEY_OAUTH_CLIENT_ID).apply()
+      secretPrefs.edit().remove(KEY_OAUTH_CLIENT_ID).apply()
     } else {
-      prefs.edit().putString(KEY_OAUTH_CLIENT_ID, clean).apply()
+      secretPrefs.edit().putString(KEY_OAUTH_CLIENT_ID, clean).apply()
     }
   }
 
@@ -209,12 +237,12 @@ class SettingsRepository(context: Context) {
 
   private fun persistAccounts(accounts: List<SavedAccount>) {
     val encoded = accounts.joinToString(SEPARATOR) { "${it.label}$FIELD_SEP${it.token}" }
-    prefs.edit().putString(KEY_SAVED_ACCOUNTS, encoded).apply()
+    secretPrefs.edit().putString(KEY_SAVED_ACCOUNTS, encoded).apply()
     _savedAccounts.value = accounts
   }
 
   private fun loadAccounts(): List<SavedAccount> {
-    val raw = prefs.getString(KEY_SAVED_ACCOUNTS, "").orEmpty()
+    val raw = secretPrefs.getString(KEY_SAVED_ACCOUNTS, "").orEmpty()
     if (raw.isBlank()) return emptyList()
     return raw.split(SEPARATOR).mapNotNull { entry ->
       val parts = entry.split(FIELD_SEP, limit = 2)
@@ -331,6 +359,7 @@ class SettingsRepository(context: Context) {
 
   companion object {
     private const val PREFS_NAME = "gitpulse_settings"
+    private const val SECRET_PREFS_NAME = "gitpulse_secrets"
     private const val KEY_GITHUB_PAT = "github_pat"
     private const val KEY_THEME_MODE = "theme_mode"
     private const val KEY_START_TAB = "start_tab"

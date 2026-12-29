@@ -52,11 +52,14 @@ object NotificationsScheduler {
   fun schedule(context: Context) {
     ensureChannel(context)
     val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+    // Re-scheduling an existing job resets its 15-minute window, so skip when it is already queued.
+    if (scheduler.getPendingJob(JOB_ID) != null) return
     val component = ComponentName(context, NotificationsPollJobService::class.java)
     val info = JobInfo.Builder(JOB_ID, component)
       .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
       .setPeriodic(INTERVAL_MS)
-      .setPersisted(false)
+      // Persisted jobs survive reboots, so polling keeps working without opening the app.
+      .setPersisted(true)
       .build()
     scheduler.schedule(info)
   }
