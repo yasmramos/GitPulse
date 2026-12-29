@@ -549,7 +549,9 @@ data class GraphQLDiscussionCategoriesConnection(
 @JsonClass(generateAdapter = true)
 data class GraphQLRepoNode(
   @Json(name = "id") val id: String? = null,
+  @Json(name = "hasDiscussionsEnabled") val hasDiscussionsEnabled: Boolean = true,
   @Json(name = "discussion") val discussion: GraphQLDiscussionDetail? = null,
+  @Json(name = "discussions") val discussions: GraphQLDiscussionsConnection? = null,
   @Json(name = "discussionCategories") val discussionCategories: GraphQLDiscussionCategoriesConnection? = null,
   @Json(name = "ref") val ref: GraphQLGitRef? = null
 )
@@ -789,6 +791,7 @@ data class GitHubPullReviewComment(
   @Json(name = "original_line") val originalLine: Int? = null,
   @Json(name = "side") val side: String? = null,
   @Json(name = "commit_id") val commitId: String? = null,
+  @Json(name = "in_reply_to_id") val inReplyToId: Long? = null,
   @Json(name = "created_at") val createdAt: String? = null,
   @Json(name = "user") val user: GitHubUser? = null
 )
@@ -800,6 +803,12 @@ data class CreatePullReviewCommentRequest(
   @Json(name = "path") val path: String,
   @Json(name = "line") val line: Int,
   @Json(name = "side") val side: String = "RIGHT"
+)
+
+@JsonClass(generateAdapter = true)
+data class ReplyPullReviewCommentRequest(
+  @Json(name = "body") val body: String,
+  @Json(name = "in_reply_to") val inReplyTo: Long
 )
 
 // Workflow Dispatch
@@ -1180,4 +1189,24 @@ data class SecretScanningAlert(
   @Json(name = "secret_type") val secretType: String? = null,
   @Json(name = "html_url") val htmlUrl: String? = null
 )
+
+// GitHub OAuth Device Flow models
+@JsonClass(generateAdapter = true)
+data class DeviceCodeResponse(
+  @Json(name = "device_code") val deviceCode: String,
+  @Json(name = "user_code") val userCode: String,
+  @Json(name = "verification_uri") val verificationUri: String,
+  @Json(name = "expires_in") val expiresIn: Int = 900,
+  @Json(name = "interval") val interval: Int = 5
+)
+
+@JsonClass(generateAdapter = true)
+data class OAuthTokenResponse(
+  @Json(name = "access_token") val accessToken: String? = null,
+  @Json(name = "token_type") val tokenType: String? = null,
+  @Json(name = "scope") val scope: String? = null,
+  @Json(name = "error") val error: String? = null,
+  @Json(name = "error_description") val errorDescription: String? = null
+)
+
 

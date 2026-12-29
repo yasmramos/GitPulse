@@ -60,6 +60,7 @@ import com.example.data.model.RateLimitResponse
 import com.example.data.model.ReadmeResponse
 import com.example.data.model.ReplaceTopicsRequest
 import com.example.data.model.RepoSearchResponse
+import com.example.data.model.ReplyPullReviewCommentRequest
 import com.example.data.model.RequestReviewersRequest
 import com.example.data.model.SecretScanningAlert
 import com.example.data.model.SetLabelsRequest
@@ -304,6 +305,14 @@ interface GitHubApiService {
     @Path("pull_number") pullNumber: Int,
     @Query("per_page") perPage: Int = 50
   ): List<GitHubPullRequestFile>
+
+  @GET("repos/{owner}/{repo}/pulls/{pull_number}/commits")
+  suspend fun getPullRequestCommits(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("pull_number") pullNumber: Int,
+    @Query("per_page") perPage: Int = 50
+  ): List<GitHubCommitItem>
 
   @GET("repos/{owner}/{repo}/commits/{ref}/check-runs")
   suspend fun getCheckRuns(
@@ -594,6 +603,14 @@ interface GitHubApiService {
     @Path("repo") repo: String,
     @Path("pull_number") pullNumber: Int,
     @Body request: CreatePullReviewCommentRequest
+  ): GitHubPullReviewComment
+
+  @POST("repos/{owner}/{repo}/pulls/{pull_number}/comments")
+  suspend fun replyPullReviewComment(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("pull_number") pullNumber: Int,
+    @Body request: ReplyPullReviewCommentRequest
   ): GitHubPullReviewComment
 
   // Workflow Dispatch

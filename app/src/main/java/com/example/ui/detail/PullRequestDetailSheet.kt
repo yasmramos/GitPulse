@@ -1,5 +1,8 @@
 package com.example.ui.detail
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -24,12 +27,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Commit
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -89,6 +95,7 @@ import com.example.data.ai.AiUiState
 import com.example.data.model.CreateCommentRequest
 import com.example.data.model.CreatePullReviewCommentRequest
 import com.example.data.model.GitHubCheckRun
+import com.example.data.model.GitHubCommitItem
 import com.example.data.model.GitHubIssue
 import com.example.data.model.GitHubIssueComment
 import com.example.data.model.GitHubLabel
@@ -96,6 +103,7 @@ import com.example.data.model.GitHubPullRequestDetail
 import com.example.data.model.GitHubPullRequestFile
 import com.example.data.model.GitHubPullReviewComment
 import com.example.data.model.GraphQLRequest
+import com.example.data.model.ReplyPullReviewCommentRequest
 import com.example.data.model.UpdateIssueRequest
 import com.example.data.model.UpdatePullBranchRequest
 import com.example.data.remote.GitHubApiService
@@ -130,6 +138,7 @@ fun PullRequestDetailSheet(
   var selectedPrTab by remember(issue.id) { mutableIntStateOf(0) }
   var prDetail by remember(issue.id) { mutableStateOf<GitHubPullRequestDetail?>(null) }
   var prFiles by remember(issue.id) { mutableStateOf<List<GitHubPullRequestFile>>(emptyList()) }
+  var prCommits by remember(issue.id) { mutableStateOf<List<GitHubCommitItem>>(emptyList()) }
   var checkRuns by remember(issue.id) { mutableStateOf<List<GitHubCheckRun>>(emptyList()) }
   var comments by remember(issue.id) { mutableStateOf<List<GitHubIssueComment>>(emptyList()) }
   var reviewComments by remember(issue.id) { mutableStateOf<List<GitHubPullReviewComment>>(emptyList()) }
@@ -163,6 +172,10 @@ fun PullRequestDetailSheet(
   var inlineDraftTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
   var inlineDraftText by remember { mutableStateOf("") }
   var isSendingInlineComment by remember { mutableStateOf(false) }
+  var replyingReviewComment by remember { mutableStateOf<GitHubPullReviewComment?>(null) }
+  var replyReviewText by remember { mutableStateOf("") }
+  var isSendingReviewReply by remember { mutableStateOf(false) }
+  var selectedPrCommitSha by remember { mutableStateOf<String?>(null) }
 
   LaunchedEffect(issue.id) {
     isLoading = true
@@ -173,6 +186,9 @@ fun PullRequestDetailSheet(
       currentState = detail.state
       try {
         prFiles = apiService.getPullRequestFiles(owner, repoName, issue.number)
+      } catch (_: Exception) { }
+      try {
+        prCommits = apiService.getPullRequestCommits(owner, repoName, issue.number)
       } catch (_: Exception) { }
       try {
         comments = apiService.getIssueComments(owner, repoName, issue.number)
@@ -430,17 +446,23 @@ fun PullRequestDetailSheet(
         Tab(
           selected = selectedPrTab == 0,
           onClick = { selectedPrTab = 0 },
-          text = { Text(stringResource(R.string.pr_tab_summary)) }
+          text = { Text(stringResource(R.string.pr_tab_summary), maxLines = 1) }
         )
         Tab(
           selected = selectedPrTab == 1,
           onClick = { selectedPrTab = 1 },
-          text = { Text("${stringResource(R.string.pr_tab_files)} (${prFiles.size})") }
+          text = { Text("${stringResource(R.string.pr_tab_files)} (${prFiles.size})", maxLines = 1) }
         )
         Tab(
           selected = selectedPrTab == 2,
           onClick = { selectedPrTab = 2 },
-          text = { Text("${stringResource(R.string.pr_tab_checks)} (${checkRuns.size})") }
+          text = { Text("${stringResource(R.string.pr_tab_checks)} (${checkRuns.size})", maxLines = 1) }
+        )
+        Tab(
+          selected = selectedPrTab == 3,
+          onClick = { selectedPrTab = 3 },
+          text = { Text("${stringResource(R.string.pr_tab_commits)} (${prCommits.size})", maxLines = 1) },
+          modifier = Modifier.testTag("pr_tab_commits")
         )
       }
 
@@ -817,6 +839,10 @@ fun PullRequestDetailSheet(
                     onLineClick = if (hasToken && prDetail?.head?.sha != null) { line ->
                       inlineDraftTarget = file.filename to line
                       inlineDraftText = ""
+                    } else null,
+                    onReplyClick = if (hasToken) { rc ->
+                      replyingReviewComment = rc
+                      replyReviewText = ""
                     } else null
                   )
                 }
@@ -867,6 +893,72 @@ fun PullRequestDetailSheet(
                       }
                       if (!check.htmlUrl.isNullOrBlank()) {
                         Icon(Icons.Default.OpenInBrowser, contentDescription = "Ver check", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          selectedPrTab == 3 -> {
+            if (prCommits.isEmpty()) {
+              Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                Text("No hay commits disponibles para este PR.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+            } else {
+              LazyColumn(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                items(prCommits, key = { it.sha }) { c ->
+                  Card(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .clip(MaterialTheme.shapes.medium)
+                      .clickable { selectedPrCommitSha = c.sha }
+                      .testTag("pr_commit_item_${c.sha.take(7)}"),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(12.dp),
+                      verticalAlignment = Alignment.CenterVertically
+                    ) {
+                      Icon(
+                        Icons.Default.Commit,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                      )
+                      Spacer(modifier = Modifier.width(10.dp))
+                      Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                          text = c.commit.message.lines().firstOrNull().orEmpty(),
+                          style = MaterialTheme.typography.bodyMedium,
+                          fontWeight = FontWeight.Medium,
+                          maxLines = 2,
+                          overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        val author = c.author?.login ?: c.commit.author?.name ?: "autor"
+                        val rel = GitHubFormatters.formatRelativeTime(c.commit.author?.date)
+                        Text(
+                          text = "$author${if (rel.isNotEmpty()) " · $rel" else ""}",
+                          style = MaterialTheme.typography.labelSmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                      }
+                      Spacer(modifier = Modifier.width(8.dp))
+                      Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceVariant) {
+                        Text(
+                          text = c.sha.take(7),
+                          fontFamily = JetBrainsMonoFontFamily,
+                          style = MaterialTheme.typography.labelSmall,
+                          modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
                       }
                     }
                   }
@@ -1099,6 +1191,81 @@ fun PullRequestDetailSheet(
       }
     )
   }
+
+  replyingReviewComment?.let { parentComment ->
+    AlertDialog(
+      onDismissRequest = { if (!isSendingReviewReply) replyingReviewComment = null },
+      title = { Text("Responder a @${parentComment.user?.login ?: "revisor"}") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = "${parentComment.path}${parentComment.line?.let { ":$it" }.orEmpty()}",
+            fontFamily = JetBrainsMonoFontFamily,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary
+          )
+          OutlinedTextField(
+            value = replyReviewText,
+            onValueChange = { replyReviewText = it },
+            placeholder = { Text("Escribe tu respuesta al hilo…") },
+            minLines = 2,
+            maxLines = 5,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("reply_review_comment_input")
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          enabled = !isSendingReviewReply && replyReviewText.isNotBlank(),
+          onClick = {
+            val body = replyReviewText.trim()
+            if (body.isEmpty() || isSendingReviewReply) return@Button
+            isSendingReviewReply = true
+            scope.launch {
+              try {
+                val rootId = parentComment.inReplyToId ?: parentComment.id
+                val created = apiService.replyPullReviewComment(
+                  owner = owner,
+                  repo = repoName,
+                  pullNumber = issue.number,
+                  request = ReplyPullReviewCommentRequest(body = body, inReplyTo = rootId)
+                )
+                reviewComments = reviewComments + created
+                replyingReviewComment = null
+                replyReviewText = ""
+                Toast.makeText(context, "Respuesta publicada", Toast.LENGTH_SHORT).show()
+              } catch (e: Exception) {
+                Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+              } finally {
+                isSendingReviewReply = false
+              }
+            }
+          },
+          modifier = Modifier.testTag("submit_reply_review_btn")
+        ) {
+          Text(if (isSendingReviewReply) "Enviando…" else "Responder")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { replyingReviewComment = null }, enabled = !isSendingReviewReply) {
+          Text("Cancelar")
+        }
+      }
+    )
+  }
+
+  selectedPrCommitSha?.let { sha ->
+    CommitDiffSheet(
+      owner = owner,
+      repoName = repoName,
+      sha = sha,
+      apiService = apiService,
+      aiRepository = aiRepository,
+      onDismiss = { selectedPrCommitSha = null }
+    )
+  }
 }
 
 @Composable
@@ -1117,7 +1284,8 @@ private fun LinearAiNotice(text: String) {
 internal fun DiffFileCard(
   file: GitHubPullRequestFile,
   reviewComments: List<GitHubPullReviewComment> = emptyList(),
-  onLineClick: ((Int) -> Unit)? = null
+  onLineClick: ((Int) -> Unit)? = null,
+  onReplyClick: ((GitHubPullReviewComment) -> Unit)? = null
 ) {
   var expanded by remember(file.filename) {
     mutableStateOf((file.patch != null && file.changes <= 120) || reviewComments.isNotEmpty())
@@ -1272,18 +1440,26 @@ internal fun DiffFileCard(
               fontWeight = FontWeight.Bold,
               color = MaterialTheme.colorScheme.primary
             )
+            val suggestionRegex = remember { Regex("```suggestion\\s*\\n([\\s\\S]*?)```") }
+            val localContext = LocalContext.current
             reviewComments.forEach { rc ->
+              val isReply = rc.inReplyToId != null
+              val suggestionMatch = suggestionRegex.find(rc.body)
+              val suggestedCode = suggestionMatch?.groupValues?.getOrNull(1)?.trimEnd()
               Surface(
                 shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isReply) 0.16f else 0.25f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(start = if (isReply) 14.dp else 0.dp)
               ) {
                 Column(modifier = Modifier.padding(10.dp)) {
                   val lineNum = rc.line ?: rc.originalLine
                   val rel = GitHubFormatters.formatRelativeTime(rc.createdAt)
                   Text(
                     text = buildString {
+                      if (isReply) append("↳ ")
                       append("@${rc.user?.login ?: "revisor"}")
                       if (lineNum != null) append(" · línea $lineNum")
                       if (rel.isNotEmpty()) append(" · $rel")
@@ -1294,6 +1470,39 @@ internal fun DiffFileCard(
                   )
                   Spacer(modifier = Modifier.height(4.dp))
                   MarkdownView(content = rc.body)
+                  if (suggestedCode != null || onReplyClick != null) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      verticalAlignment = Alignment.CenterVertically
+                    ) {
+                      if (suggestedCode != null) {
+                        TextButton(
+                          onClick = {
+                            val clip = localContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clip.setPrimaryClip(ClipData.newPlainText("Sugerencia", suggestedCode))
+                            Toast.makeText(localContext, "Sugerencia copiada", Toast.LENGTH_SHORT).show()
+                          },
+                          modifier = Modifier.testTag("copy_suggestion_btn_${rc.id}")
+                        ) {
+                          Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                          Spacer(modifier = Modifier.width(4.dp))
+                          Text(stringResource(R.string.copy_suggestion), style = MaterialTheme.typography.labelSmall)
+                        }
+                      }
+                      if (onReplyClick != null) {
+                        TextButton(
+                          onClick = { onReplyClick(rc) },
+                          modifier = Modifier.testTag("reply_review_comment_btn_${rc.id}")
+                        ) {
+                          Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = null, modifier = Modifier.size(14.dp))
+                          Spacer(modifier = Modifier.width(4.dp))
+                          Text(stringResource(R.string.reply_comment), style = MaterialTheme.typography.labelSmall)
+                        }
+                      }
+                    }
+                  }
                 }
               }
             }

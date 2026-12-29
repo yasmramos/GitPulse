@@ -165,4 +165,9 @@
     <string name="update_pr_branch">Actualizar rama</string>
     <string name="ai_history">Historial de chats</string>
     <string name="attach_repo_context">Adjuntar repo</string>
+    <string name="pr_tab_commits">Commits</string>
+    <string name="reply_comment">Responder</string>
+    <string name="copy_suggestion">Copiar sugerencia</string>
+    <string name="tab_discussions">Debates</string>
+    <string name="oauth_login_button">Iniciar sesión con GitHub (OAuth)</string>
 </resources>

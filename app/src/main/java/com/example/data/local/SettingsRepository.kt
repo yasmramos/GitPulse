@@ -107,6 +107,18 @@ class SettingsRepository(context: Context) {
     _token.value = ""
   }
 
+  fun currentOAuthClientId(): String =
+    prefs.getString(KEY_OAUTH_CLIENT_ID, "").orEmpty().trim()
+
+  fun saveOAuthClientId(clientId: String) {
+    val clean = clientId.trim()
+    if (clean.isEmpty()) {
+      prefs.edit().remove(KEY_OAUTH_CLIENT_ID).apply()
+    } else {
+      prefs.edit().putString(KEY_OAUTH_CLIENT_ID, clean).apply()
+    }
+  }
+
   fun setThemeMode(mode: ThemeMode) {
     prefs.edit().putString(KEY_THEME_MODE, mode.key).apply()
     _themeMode.value = mode
@@ -330,6 +342,7 @@ class SettingsRepository(context: Context) {
     private const val KEY_NOTIFICATIONS_ENABLED = "bg_notifications_enabled"
     private const val KEY_LAST_NOTIF_ID = "last_seen_notif_id"
     private const val KEY_SAVED_ACCOUNTS = "saved_accounts"
+    private const val KEY_OAUTH_CLIENT_ID = "oauth_client_id"
     private const val SEPARATOR = "\u001F"
     private const val FIELD_SEP = "\u001E"
   }

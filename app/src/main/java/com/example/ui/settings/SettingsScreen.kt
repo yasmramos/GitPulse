@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Code
@@ -47,6 +48,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -118,6 +120,7 @@ fun SettingsScreen(
 
   var tokenInput by remember(savedToken) { mutableStateOf(savedToken) }
   var showToken by remember { mutableStateOf(false) }
+  var showOAuthDialog by remember { mutableStateOf(false) }
   var isVerifying by remember { mutableStateOf(false) }
   var isCheckingAlerts by remember { mutableStateOf(false) }
   var connectedUser by remember { mutableStateOf<GitHubUser?>(null) }
@@ -444,6 +447,19 @@ fun SettingsScreen(
               Spacer(modifier = Modifier.width(8.dp))
             }
             Text(stringResource(R.string.settings_save_verify))
+          }
+
+          Spacer(modifier = Modifier.height(8.dp))
+          FilledTonalButton(
+            onClick = { showOAuthDialog = true },
+            enabled = !isVerifying,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("oauth_login_button")
+          ) {
+            Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(stringResource(R.string.oauth_login_button))
           }
 
           if (savedToken.isNotBlank()) {
@@ -905,6 +921,20 @@ fun SettingsScreen(
       apiService = apiService,
       onUserClick = onUserClick,
       onDismiss = { showBlockedUsersDialog = false }
+    )
+  }
+
+  if (showOAuthDialog) {
+    GitHubOAuthDialog(
+      settingsRepository = settingsRepository,
+      onTokenReceived = { token ->
+        tokenInput = token
+        settingsRepository.saveToken(token)
+        refreshQuotaAndUser()
+        showOAuthDialog = false
+        Toast.makeText(context, "Sesión OAuth conectada", Toast.LENGTH_SHORT).show()
+      },
+      onDismiss = { showOAuthDialog = false }
     )
   }
 }

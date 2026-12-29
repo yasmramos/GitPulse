@@ -125,6 +125,7 @@ enum class DetailTab(val labelRes: Int) {
   CODE(R.string.tab_code),
   COMMITS(R.string.tab_commits),
   ISSUES(R.string.tab_issues),
+  DISCUSSIONS(R.string.tab_discussions),
   ACTIONS(R.string.tab_actions),
   RELEASES(R.string.tab_releases),
   AI_SUMMARY(R.string.tab_ai_summary)
@@ -539,7 +540,7 @@ fun RepoDetailScreen(
       DetailTab.ACTIONS -> if (workflowRuns.isEmpty() && actionsError == null) loadWorkflowRuns()
       DetailTab.RELEASES -> if (releases.isEmpty() && releasesError == null) loadReleases()
       DetailTab.AI_SUMMARY -> if (aiState is AiUiState.Idle) loadAiSummary()
-      DetailTab.README -> Unit
+      DetailTab.DISCUSSIONS, DetailTab.README -> Unit
     }
   }
 
@@ -1223,6 +1224,13 @@ fun RepoDetailScreen(
                   }
                 }
               }
+
+              DetailTab.DISCUSSIONS -> RepoDiscussionsTabContent(
+                owner = owner,
+                repoName = repoName,
+                hasToken = hasToken,
+                apiService = apiService
+              )
 
               DetailTab.ACTIONS -> ActionsTabContent(
                 owner = owner,

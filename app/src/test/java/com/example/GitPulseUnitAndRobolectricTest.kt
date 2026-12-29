@@ -21,8 +21,13 @@ import com.example.data.local.SettingsRepository
 import com.example.data.local.StartTab
 import com.example.data.local.ThemeMode
 import com.example.data.model.CodeScanningAlert
+import com.example.data.model.DeviceCodeResponse
 import com.example.data.model.GitHubContentItem
+import com.example.data.model.GitHubPullReviewComment
 import com.example.data.model.GitHubTag
+import com.example.data.model.GraphQLRepoNode
+import com.example.data.model.OAuthTokenResponse
+import com.example.data.model.ReplyPullReviewCommentRequest
 import com.example.data.model.SecretScanningAlert
 import com.example.data.util.DeepLinkParser
 import com.example.data.util.GitHubFormatters
@@ -296,5 +301,36 @@ class GitPulseUnitAndRobolectricTest {
     assertEquals("v2.0.0", tag.name)
     assertEquals(7, codeAlert.number)
     assertEquals("GitHub PAT", secretAlert.secretTypeDisplayName)
+  }
+
+  @Test
+  fun `oauth client id persists and pr reply and discussions models hold expected fields`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = SettingsRepository(context)
+    repo.saveOAuthClientId("Ov23liTestClient123")
+    assertEquals("Ov23liTestClient123", repo.currentOAuthClientId())
+    repo.saveOAuthClientId("")
+    assertEquals("", repo.currentOAuthClientId())
+
+    val device = DeviceCodeResponse(
+      deviceCode = "dev_123",
+      userCode = "ABCD-EFGH",
+      verificationUri = "https://github.com/login/device"
+    )
+    val token = OAuthTokenResponse(accessToken = "gho_abc123", tokenType = "bearer")
+    val reply = ReplyPullReviewCommentRequest(body = "LGTM", inReplyTo = 99L)
+    val reviewComment = GitHubPullReviewComment(
+      id = 100L,
+      body = "```suggestion\nval x = 2\n```",
+      path = "Main.kt",
+      inReplyToId = 99L
+    )
+    val repoNode = GraphQLRepoNode(id = "R_123", hasDiscussionsEnabled = true)
+
+    assertEquals("ABCD-EFGH", device.userCode)
+    assertEquals("gho_abc123", token.accessToken)
+    assertEquals(99L, reply.inReplyTo)
+    assertEquals(99L, reviewComment.inReplyToId)
+    assertTrue(repoNode.hasDiscussionsEnabled)
   }
 }
