@@ -31,10 +31,12 @@ import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.BookmarkBorder
@@ -55,6 +57,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -86,11 +89,14 @@ import com.example.data.ai.AiRepository
 import com.example.data.ai.AiUiState
 import com.example.data.local.SettingsRepository
 import com.example.data.model.GitHubBranch
+import com.example.data.model.GitHubCodeSearchItem
 import com.example.data.model.GitHubCommitItem
 import com.example.data.model.GitHubContentItem
 import com.example.data.model.GitHubIssue
+import com.example.data.model.GitHubLabel
 import com.example.data.model.GitHubRelease
 import com.example.data.model.GitHubRepo
+import com.example.data.model.GitHubWorkflowRun
 import com.example.data.remote.GitHubApiService
 import com.example.data.util.GitHubFormatters
 import com.example.ui.components.EmptyStateView
@@ -107,9 +113,12 @@ enum class DetailTab(val labelRes: Int) {
   CODE(R.string.tab_code),
   COMMITS(R.string.tab_commits),
   ISSUES(R.string.tab_issues),
+  ACTIONS(R.string.tab_actions),
   RELEASES(R.string.tab_releases),
   AI_SUMMARY(R.string.tab_ai_summary)
 }
+
+private enum class IssueTypeFilter { ALL, ISSUES, PRS }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -148,20 +157,38 @@ fun RepoDetailScreen(
   var codeError by remember { mutableStateOf<String?>(null) }
   var viewingFileName by remember { mutableStateOf<String?>(null) }
   var viewingFileContent by remember { mutableStateOf<String?>(null) }
+  var viewingSearchHint by remember { mutableStateOf("") }
   var isFileLoading by remember { mutableStateOf(false) }
+
+  // Repo Code Search State
+  var showCodeSearch by remember { mutableStateOf(false) }
+  var codeSearchQuery by remember { mutableStateOf("") }
+  var codeSearchResults by remember { mutableStateOf<List<GitHubCodeSearchItem>>(emptyList()) }
+  var isCodeSearching by remember { mutableStateOf(false) }
+  var codeSearchError by remember { mutableStateOf<String?>(null) }
+  var hasRunCodeSearch by remember { mutableStateOf(false) }
 
   // Commits State
   var commits by remember { mutableStateOf<List<GitHubCommitItem>>(emptyList()) }
   var isCommitsLoading by remember { mutableStateOf(false) }
   var commitsError by remember { mutableStateOf<String?>(null) }
 
-  // Issues State
+  // Issues & PRs State
   var issueState by remember { mutableStateOf("open") }
+  var issueTypeFilter by remember { mutableStateOf(IssueTypeFilter.ALL) }
+  var issueQuery by remember { mutableStateOf("") }
+  var selectedLabelFilter by remember { mutableStateOf<String?>(null) }
+  var repoLabels by remember { mutableStateOf<List<GitHubLabel>>(emptyList()) }
   var issues by remember { mutableStateOf<List<GitHubIssue>>(emptyList()) }
   var isIssuesLoading by remember { mutableStateOf(false) }
   var issuesError by remember { mutableStateOf<String?>(null) }
   var selectedIssue by remember { mutableStateOf<GitHubIssue?>(null) }
   var showCreateIssueDialog by remember { mutableStateOf(false) }
+
+  // GitHub Actions State
+  var workflowRuns by remember { mutableStateOf<List<GitHubWorkflowRun>>(emptyList()) }
+  var isActionsLoading by remember { mutableStateOf(false) }
+  var actionsError by remember { mutableStateOf<String?>(null) }
 
   // Releases State
   var releases by remember { mutableStateOf<List<GitHubRelease>>(emptyList()) }
@@ -263,19 +290,43 @@ fun RepoDetailScreen(
     }
   }
 
-  fun openFile(item: GitHubContentItem) {
-    viewingFileName = item.path
+  fun openFilePath(path: String, highlightQuery: String = "") {
+    viewingFileName = path
     viewingFileContent = null
+    viewingSearchHint = highlightQuery
     isFileLoading = true
     scope.launch {
       try {
-        val response = apiService.getFileContent(owner, repoName, item.path, ref = selectedBranch)
+        val response = apiService.getFileContent(owner, repoName, path, ref = selectedBranch)
         val decoded = GitHubFormatters.decodeBase64Content(response.content)
         viewingFileContent = decoded.ifBlank { "Archivo binario o no legible como texto." }
       } catch (e: Exception) {
         viewingFileContent = GitHubFormatters.errorMessageSpanish(e)
       } finally {
         isFileLoading = false
+      }
+    }
+  }
+
+  fun openFile(item: GitHubContentItem) = openFilePath(item.path)
+
+  fun runCodeSearch() {
+    val q = codeSearchQuery.trim()
+    if (q.isEmpty()) return
+    isCodeSearching = true
+    codeSearchError = null
+    hasRunCodeSearch = true
+    scope.launch {
+      try {
+        codeSearchResults = apiService.searchCode("$q repo:$owner/$repoName").items
+      } catch (e: Exception) {
+        codeSearchError = if (!hasToken) {
+          "GitHub exige un token personal (PAT) en Ajustes para buscar código dentro de un repositorio."
+        } else {
+          GitHubFormatters.errorMessageSpanish(e)
+        }
+      } finally {
+        isCodeSearching = false
       }
     }
   }
@@ -299,12 +350,31 @@ fun RepoDetailScreen(
     issuesError = null
     scope.launch {
       try {
-        issues = apiService.getIssues(owner, repoName, state = state)
+        issues = apiService.getIssues(owner, repoName, state = state, perPage = 50)
         issueState = state
+        if (repoLabels.isEmpty()) {
+          try {
+            repoLabels = apiService.getRepoLabels(owner, repoName)
+          } catch (_: Exception) { }
+        }
       } catch (e: Exception) {
         issuesError = GitHubFormatters.errorMessageSpanish(e)
       } finally {
         isIssuesLoading = false
+      }
+    }
+  }
+
+  fun loadWorkflowRuns() {
+    isActionsLoading = true
+    actionsError = null
+    scope.launch {
+      try {
+        workflowRuns = apiService.getWorkflowRuns(owner, repoName).workflowRuns
+      } catch (e: Exception) {
+        actionsError = GitHubFormatters.errorMessageSpanish(e)
+      } finally {
+        isActionsLoading = false
       }
     }
   }
@@ -339,6 +409,7 @@ fun RepoDetailScreen(
       DetailTab.CODE -> if (contents.isEmpty() && codeError == null) loadContents("")
       DetailTab.COMMITS -> if (commits.isEmpty() && commitsError == null) loadCommits()
       DetailTab.ISSUES -> if (issues.isEmpty() && issuesError == null) loadIssues(issueState)
+      DetailTab.ACTIONS -> if (workflowRuns.isEmpty() && actionsError == null) loadWorkflowRuns()
       DetailTab.RELEASES -> if (releases.isEmpty() && releasesError == null) loadReleases()
       DetailTab.AI_SUMMARY -> if (aiState is AiUiState.Idle) loadAiSummary()
       DetailTab.README -> Unit
@@ -581,19 +652,19 @@ fun RepoDetailScreen(
                   Row(
                     modifier = Modifier
                       .fillMaxWidth()
-                      .padding(horizontal = 16.dp, vertical = 6.dp),
+                      .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                   ) {
                     Text(
-                      text = "/$currentPath",
+                      text = if (showCodeSearch) "Búsqueda de código" else "/$currentPath",
                       style = MaterialTheme.typography.labelSmall,
                       color = MaterialTheme.colorScheme.primary,
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis,
                       modifier = Modifier.weight(1f)
                     )
-                    if (currentPath.isNotEmpty()) {
+                    if (!showCodeSearch && currentPath.isNotEmpty()) {
                       TextButton(
                         onClick = {
                           val parent = currentPath.substringBeforeLast("/", "")
@@ -601,53 +672,150 @@ fun RepoDetailScreen(
                         }
                       ) { Text("Subir") }
                     }
+                    IconButton(
+                      onClick = {
+                        showCodeSearch = !showCodeSearch
+                        if (!showCodeSearch) {
+                          codeSearchError = null
+                          hasRunCodeSearch = false
+                        }
+                      },
+                      modifier = Modifier.testTag("repo_code_search_toggle_btn")
+                    ) {
+                      Icon(
+                        imageVector = if (showCodeSearch) Icons.Default.Close else Icons.Default.Search,
+                        contentDescription = "Buscar código",
+                        tint = if (showCodeSearch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                      )
+                    }
+                  }
+
+                  if (showCodeSearch) {
+                    Row(
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                      OutlinedTextField(
+                        value = codeSearchQuery,
+                        onValueChange = { codeSearchQuery = it },
+                        placeholder = { Text(stringResource(R.string.search_code_hint), style = MaterialTheme.typography.bodySmall) },
+                        singleLine = true,
+                        modifier = Modifier
+                          .weight(1f)
+                          .testTag("repo_code_search_input")
+                      )
+                      TextButton(
+                        onClick = { runCodeSearch() },
+                        enabled = codeSearchQuery.isNotBlank() && !isCodeSearching,
+                        modifier = Modifier.testTag("repo_code_search_submit_btn")
+                      ) {
+                        Text("Buscar")
+                      }
+                    }
                   }
                   HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                  when {
-                    isCodeLoading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                      CircularProgressIndicator()
-                    }
-                    codeError != null -> ErrorStateView(message = codeError.orEmpty(), onRetry = { loadContents(currentPath) })
-                    contents.isEmpty() -> EmptyStateView(
-                      icon = Icons.Outlined.Code,
-                      title = "Carpeta vacía",
-                      subtitle = "No hay archivos en esta ruta."
-                    )
-                    else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
-                      items(contents, key = { it.path }) { item ->
-                        val isDir = item.type == "dir"
-                        Row(
-                          modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { if (isDir) loadContents(item.path) else openFile(item) }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                          verticalAlignment = Alignment.CenterVertically
-                        ) {
-                          Icon(
-                            imageVector = if (isDir) Icons.Default.Folder else Icons.AutoMirrored.Filled.InsertDriveFile,
-                            contentDescription = null,
-                            tint = if (isDir) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp)
-                          )
-                          Spacer(modifier = Modifier.width(12.dp))
-                          Text(
-                            text = item.name,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                          )
-                          if (!isDir && item.size > 0L) {
-                            Text(
-                              text = GitHubFormatters.formatBytes(item.size),
-                              style = MaterialTheme.typography.labelSmall,
-                              color = MaterialTheme.colorScheme.onSurfaceVariant
+                  if (showCodeSearch) {
+                    when {
+                      isCodeSearching -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                      }
+                      codeSearchError != null -> ErrorStateView(message = codeSearchError.orEmpty(), onRetry = { runCodeSearch() })
+                      !hasRunCodeSearch -> EmptyStateView(
+                        icon = Icons.Default.Search,
+                        title = "Busca en el código",
+                        subtitle = if (hasToken) "Escribe una función, clase o texto para localizar archivos." else "Nota: GitHub requiere un PAT en Ajustes para buscar código."
+                      )
+                      codeSearchResults.isEmpty() -> EmptyStateView(
+                        icon = Icons.Outlined.Code,
+                        title = "Sin coincidencias",
+                        subtitle = "No se encontraron archivos para \"$codeSearchQuery\"."
+                      )
+                      else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        items(codeSearchResults, key = { it.path }) { match ->
+                          Row(
+                            modifier = Modifier
+                              .fillMaxWidth()
+                              .clickable { openFilePath(match.path, highlightQuery = codeSearchQuery.trim()) }
+                              .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                          ) {
+                            Icon(
+                              imageVector = Icons.AutoMirrored.Filled.InsertDriveFile,
+                              contentDescription = null,
+                              tint = MaterialTheme.colorScheme.primary,
+                              modifier = Modifier.size(20.dp)
                             )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                              Text(
+                                text = match.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                              )
+                              Text(
+                                text = match.path,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                              )
+                            }
                           }
+                          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                      }
+                    }
+                  } else {
+                    when {
+                      isCodeLoading -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                      }
+                      codeError != null -> ErrorStateView(message = codeError.orEmpty(), onRetry = { loadContents(currentPath) })
+                      contents.isEmpty() -> EmptyStateView(
+                        icon = Icons.Outlined.Code,
+                        title = "Carpeta vacía",
+                        subtitle = "No hay archivos en esta ruta."
+                      )
+                      else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        items(contents, key = { it.path }) { item ->
+                          val isDir = item.type == "dir"
+                          Row(
+                            modifier = Modifier
+                              .fillMaxWidth()
+                              .clickable { if (isDir) loadContents(item.path) else openFile(item) }
+                              .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                          ) {
+                            Icon(
+                              imageVector = if (isDir) Icons.Default.Folder else Icons.AutoMirrored.Filled.InsertDriveFile,
+                              contentDescription = null,
+                              tint = if (isDir) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                              modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                              text = item.name,
+                              style = MaterialTheme.typography.bodyMedium,
+                              color = MaterialTheme.colorScheme.onSurface,
+                              modifier = Modifier.weight(1f),
+                              maxLines = 1,
+                              overflow = TextOverflow.Ellipsis
+                            )
+                            if (!isDir && item.size > 0L) {
+                              Text(
+                                text = GitHubFormatters.formatBytes(item.size),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                              )
+                            }
+                          }
+                          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
                       }
                     }
                   }
@@ -663,12 +831,51 @@ fun RepoDetailScreen(
               )
 
               DetailTab.ISSUES -> {
+                val filteredIssues = remember(issues, issueTypeFilter, issueQuery, selectedLabelFilter) {
+                  val q = issueQuery.trim().lowercase()
+                  issues.filter { item ->
+                    val matchesType = when (issueTypeFilter) {
+                      IssueTypeFilter.ALL -> true
+                      IssueTypeFilter.ISSUES -> !item.isPullRequest
+                      IssueTypeFilter.PRS -> item.isPullRequest
+                    }
+                    val matchesLabel = selectedLabelFilter == null || item.labels.any { it.name == selectedLabelFilter }
+                    val matchesQuery = q.isEmpty() ||
+                      item.title.lowercase().contains(q) ||
+                      item.number.toString().contains(q.removePrefix("#")) ||
+                      (item.user?.login?.lowercase()?.contains(q) == true) ||
+                      item.labels.any { it.name.lowercase().contains(q) }
+                    matchesType && matchesLabel && matchesQuery
+                  }
+                }
+
                 Column(modifier = Modifier.fillMaxSize()) {
+                  OutlinedTextField(
+                    value = issueQuery,
+                    onValueChange = { issueQuery = it },
+                    placeholder = { Text(stringResource(R.string.filter_issues_hint), style = MaterialTheme.typography.bodySmall) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                      if (issueQuery.isNotEmpty()) {
+                        IconButton(onClick = { issueQuery = "" }) {
+                          Icon(Icons.Default.Close, contentDescription = "Limpiar filtro", modifier = Modifier.size(18.dp))
+                        }
+                      }
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(horizontal = 16.dp, vertical = 6.dp)
+                      .testTag("issues_filter_input")
+                  )
+
                   Row(
                     modifier = Modifier
                       .fillMaxWidth()
-                      .padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                      .horizontalScroll(rememberScrollState())
+                      .padding(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                   ) {
                     FilterChip(
                       selected = issueState == "open",
@@ -680,6 +887,29 @@ fun RepoDetailScreen(
                       onClick = { if (issueState != "closed") loadIssues("closed") },
                       label = { Text(stringResource(R.string.issues_closed)) }
                     )
+                    FilterChip(
+                      selected = issueTypeFilter == IssueTypeFilter.ALL,
+                      onClick = { issueTypeFilter = IssueTypeFilter.ALL },
+                      label = { Text(stringResource(R.string.filter_all)) }
+                    )
+                    FilterChip(
+                      selected = issueTypeFilter == IssueTypeFilter.ISSUES,
+                      onClick = { issueTypeFilter = IssueTypeFilter.ISSUES },
+                      label = { Text(stringResource(R.string.filter_only_issues)) }
+                    )
+                    FilterChip(
+                      selected = issueTypeFilter == IssueTypeFilter.PRS,
+                      onClick = { issueTypeFilter = IssueTypeFilter.PRS },
+                      label = { Text(stringResource(R.string.filter_only_prs)) }
+                    )
+                    repoLabels.take(12).forEach { label ->
+                      val isSelected = selectedLabelFilter == label.name
+                      FilterChip(
+                        selected = isSelected,
+                        onClick = { selectedLabelFilter = if (isSelected) null else label.name },
+                        label = { Text(label.name) }
+                      )
+                    }
                   }
 
                   when {
@@ -687,16 +917,16 @@ fun RepoDetailScreen(
                       CircularProgressIndicator()
                     }
                     issuesError != null -> ErrorStateView(message = issuesError.orEmpty(), onRetry = { loadIssues(issueState) })
-                    issues.isEmpty() -> EmptyStateView(
+                    filteredIssues.isEmpty() -> EmptyStateView(
                       icon = Icons.Outlined.Description,
-                      title = "Sin issues",
-                      subtitle = "No hay elementos ${if (issueState == "open") "abiertos" else "cerrados"}."
+                      title = "Sin resultados",
+                      subtitle = if (issues.isEmpty()) "No hay elementos ${if (issueState == "open") "abiertos" else "cerrados"}." else "Prueba limpiando el filtro de búsqueda o etiqueta."
                     )
                     else -> LazyColumn(
                       modifier = Modifier.fillMaxSize(),
                       verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                      items(issues, key = { it.id }) { issue ->
+                      items(filteredIssues, key = { it.id }) { issue ->
                         IssueRowCard(issue = issue, onClick = { selectedIssue = issue })
                       }
                       item { Spacer(modifier = Modifier.height(72.dp)) }
@@ -704,6 +934,18 @@ fun RepoDetailScreen(
                   }
                 }
               }
+
+              DetailTab.ACTIONS -> ActionsTabContent(
+                owner = owner,
+                repoName = repoName,
+                runs = workflowRuns,
+                isLoading = isActionsLoading,
+                error = actionsError,
+                hasToken = hasToken,
+                apiService = apiService,
+                aiRepository = aiRepository,
+                onRetry = { loadWorkflowRuns() }
+              )
 
               DetailTab.RELEASES -> ReleasesTabContent(
                 releases = releases,
@@ -769,12 +1011,21 @@ fun RepoDetailScreen(
 
   // Sheets & Dialogs
   viewingFileName?.let { file ->
+    val siblingFiles = remember(contents, showCodeSearch) {
+      if (showCodeSearch) emptyList() else contents.filter { it.type != "dir" }
+    }
     CodeViewerSheet(
       fileName = file,
       content = viewingFileContent,
       isLoading = isFileLoading,
+      siblingFiles = siblingFiles,
+      initialSearchQuery = viewingSearchHint,
       aiRepository = aiRepository,
-      onDismiss = { viewingFileName = null }
+      onSelectSibling = { sibling -> openFile(sibling) },
+      onDismiss = {
+        viewingFileName = null
+        viewingSearchHint = ""
+      }
     )
   }
 
@@ -795,19 +1046,42 @@ fun RepoDetailScreen(
   }
 
   selectedIssue?.let { issue ->
-    IssueDetailSheet(
-      owner = owner,
-      repoName = repoName,
-      issue = issue,
-      apiService = apiService,
-      hasToken = hasToken,
-      onCommentPosted = {
-        issues = issues.map {
-          if (it.id == issue.id) it.copy(comments = it.comments + 1) else it
-        }
-      },
-      onDismiss = { selectedIssue = null }
-    )
+    val handleStateChanged: (String) -> Unit = { newState ->
+      issues = issues.mapNotNull {
+        if (it.id == issue.id) {
+          if (newState != issueState) null else it.copy(state = newState)
+        } else it
+      }
+    }
+    val handleCommentPosted: () -> Unit = {
+      issues = issues.map {
+        if (it.id == issue.id) it.copy(comments = it.comments + 1) else it
+      }
+    }
+    if (issue.isPullRequest) {
+      PullRequestDetailSheet(
+        owner = owner,
+        repoName = repoName,
+        issue = issue,
+        apiService = apiService,
+        aiRepository = aiRepository,
+        hasToken = hasToken,
+        onCommentPosted = handleCommentPosted,
+        onStateChanged = handleStateChanged,
+        onDismiss = { selectedIssue = null }
+      )
+    } else {
+      IssueDetailSheet(
+        owner = owner,
+        repoName = repoName,
+        issue = issue,
+        apiService = apiService,
+        hasToken = hasToken,
+        onCommentPosted = handleCommentPosted,
+        onStateChanged = handleStateChanged,
+        onDismiss = { selectedIssue = null }
+      )
+    }
   }
 
   if (showCreateIssueDialog) {

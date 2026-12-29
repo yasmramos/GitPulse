@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Bookmarks
@@ -44,7 +45,8 @@ import com.example.ui.components.RepoItemCard
 fun BookmarksScreen(
   bookmarks: List<BookmarkEntity>,
   onToggleBookmark: (GitHubRepo) -> Unit,
-  onRepoClick: (String, String) -> Unit
+  onRepoClick: (String, String) -> Unit,
+  onBackClick: (() -> Unit)? = null
 ) {
   var filterText by remember { mutableStateOf("") }
   val filtered by remember(bookmarks, filterText) {
@@ -71,6 +73,13 @@ fun BookmarksScreen(
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+          }
+        }
+      },
+      navigationIcon = {
+        if (onBackClick != null) {
+          IconButton(onClick = onBackClick, modifier = Modifier.testTag("bookmarks_back_btn")) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
           }
         }
       }

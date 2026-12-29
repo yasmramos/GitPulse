@@ -78,6 +78,21 @@ interface AiRepository {
     fileName: String,
     codeContent: String
   ): Flow<AiUiState>
+
+  fun reviewPullRequestStream(
+    repoName: String,
+    prNumber: Int,
+    prTitle: String,
+    prBody: String?,
+    diffSummary: String
+  ): Flow<AiUiState>
+
+  fun diagnoseWorkflowFailureStream(
+    repoName: String,
+    workflowName: String,
+    branch: String?,
+    failedJobsSummary: String
+  ): Flow<AiUiState>
 }
 
 class FirebaseAiRepository : AiRepository {
@@ -324,5 +339,94 @@ class FirebaseAiRepository : AiRepository {
       Log.e(TAG, "Explain file failed: ${e::class.simpleName}", e)
       emit(AiUiState.Error(readableErrorMessage(e, "No se pudo explicar el archivo.")))
     }
+  }
+
+  private fun streamPrompt(
+    prompt: String,
+    timeoutMessage: String,
+    fallbackError: String,
+    logLabel: String
+  ): Flow<AiUiState> = flow {
+    emit(AiUiState.Loading)
+    try {
+      val fullText = runWithFallback { model ->
+        val accumulated = StringBuilder()
+        model.generateContentStream(prompt).collect { chunk ->
+          val delta = chunk.text
+          if (!delta.isNullOrEmpty()) {
+            accumulated.append(delta)
+            emit(AiUiState.Streaming(accumulated.toString()))
+          }
+        }
+        accumulated.toString()
+      }
+      if (fullText.isNotBlank()) {
+        emit(AiUiState.Success(fullText))
+      } else {
+        emit(AiUiState.Error("Gemini devolvió una respuesta vacía."))
+      }
+    } catch (e: TimeoutCancellationException) {
+      Log.e(TAG, "$logLabel timed out", e)
+      emit(AiUiState.Error(timeoutMessage))
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.e(TAG, "$logLabel failed: ${e::class.simpleName}", e)
+      emit(AiUiState.Error(readableErrorMessage(e, fallbackError)))
+    }
+  }
+
+  override fun reviewPullRequestStream(
+    repoName: String,
+    prNumber: Int,
+    prTitle: String,
+    prBody: String?,
+    diffSummary: String
+  ): Flow<AiUiState> {
+    val prompt = """
+      Eres un revisor senior de código en GitPulse. Revisa EN ESPAÑOL y en formato Markdown conciso el Pull Request #$prNumber de '$repoName'.
+      Título: $prTitle
+      Descripción: ${prBody?.take(1200) ?: "Sin descripción"}
+
+      Extracto de cambios (diff):
+      ${diffSummary.take(6500)}
+
+      Organiza tu respuesta con:
+      ### Resumen del cambio
+      ### Puntos positivos
+      ### Riesgos o sugerencias de mejora
+      ### Recomendación (Aprobar / Solicitar cambios / Revisar a fondo)
+    """.trimIndent()
+    return streamPrompt(
+      prompt = prompt,
+      timeoutMessage = "Tiempo de espera agotado al revisar el PR.",
+      fallbackError = "No se pudo revisar el Pull Request.",
+      logLabel = "Review PR"
+    )
+  }
+
+  override fun diagnoseWorkflowFailureStream(
+    repoName: String,
+    workflowName: String,
+    branch: String?,
+    failedJobsSummary: String
+  ): Flow<AiUiState> {
+    val prompt = """
+      Eres un experto en CI/CD y GitHub Actions en GitPulse. Diagnostica EN ESPAÑOL y en Markdown el fallo del workflow '$workflowName' en '$repoName' (rama: ${branch ?: "desconocida"}).
+
+      Jobs y pasos reportados:
+      ${failedJobsSummary.take(4500)}
+
+      Incluye:
+      ### Causa probable
+      ### Pasos para depurar
+      ### Posibles soluciones rápidas
+    """.trimIndent()
+    return streamPrompt(
+      prompt = prompt,
+      timeoutMessage = "Tiempo de espera agotado al diagnosticar el workflow.",
+      fallbackError = "No se pudo diagnosticar el fallo de Actions.",
+      logLabel = "Diagnose workflow"
+    )
   }
 }

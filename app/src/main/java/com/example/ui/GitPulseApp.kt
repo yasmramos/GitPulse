@@ -7,12 +7,12 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
@@ -49,6 +49,7 @@ import com.example.ui.ai.AiHubScreen
 import com.example.ui.bookmarks.BookmarksScreen
 import com.example.ui.detail.RepoDetailScreen
 import com.example.ui.explore.ExploreScreen
+import com.example.ui.home.HomeScreen
 import com.example.ui.inbox.InboxScreen
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.user.UserProfileScreen
@@ -60,9 +61,9 @@ sealed class Screen(
   val selectedIcon: ImageVector,
   val unselectedIcon: ImageVector
 ) {
-  data object Explore : Screen("explore", R.string.nav_explore, Icons.Filled.Search, Icons.Filled.Search)
+  data object Home : Screen("home", R.string.nav_home, Icons.Filled.Home, Icons.Outlined.Home)
   data object Inbox : Screen("inbox", R.string.nav_inbox, Icons.Filled.Notifications, Icons.Outlined.Notifications)
-  data object Bookmarks : Screen("bookmarks", R.string.nav_saved, Icons.Filled.Bookmark, Icons.Outlined.BookmarkBorder)
+  data object Explore : Screen("explore", R.string.nav_explore, Icons.Filled.Search, Icons.Filled.Search)
   data object AiHub : Screen("ai_hub", R.string.nav_ai, Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome)
   data object Settings : Screen("settings", R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings)
 }
@@ -85,7 +86,7 @@ fun GitPulseApp(
   val coroutineScope = rememberCoroutineScope()
 
   val items = remember {
-    listOf(Screen.Explore, Screen.Inbox, Screen.Bookmarks, Screen.AiHub, Screen.Settings)
+    listOf(Screen.Home, Screen.Inbox, Screen.Explore, Screen.AiHub, Screen.Settings)
   }
 
   fun toggleBookmark(repo: GitHubRepo) {
@@ -152,9 +153,28 @@ fun GitPulseApp(
   ) { innerPadding ->
     NavHost(
       navController = navController,
-      startDestination = Screen.Explore.route,
+      startDestination = Screen.Home.route,
       modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding())
     ) {
+      composable(Screen.Home.route) {
+        HomeScreen(
+          apiService = apiService,
+          settingsRepository = settingsRepository,
+          aiRepository = aiRepository,
+          bookmarks = bookmarks,
+          bookmarkedIds = bookmarkedIds,
+          onToggleBookmark = { toggleBookmark(it) },
+          onRepoClick = { owner, repo ->
+            navController.navigate("repo_detail/${Uri.encode(owner)}/${Uri.encode(repo)}")
+          },
+          onUserClick = { username ->
+            navController.navigate("user_profile/${Uri.encode(username)}")
+          },
+          onOpenExplore = { navigateTopLevel(Screen.Explore.route) },
+          onOpenBookmarks = { navController.navigate("bookmarks") },
+          onOpenSettings = { navigateTopLevel(Screen.Settings.route) }
+        )
+      }
       composable(Screen.Explore.route) {
         ExploreScreen(
           apiService = apiService,
@@ -181,13 +201,14 @@ fun GitPulseApp(
           onOpenSettings = { navigateTopLevel(Screen.Settings.route) }
         )
       }
-      composable(Screen.Bookmarks.route) {
+      composable("bookmarks") {
         BookmarksScreen(
           bookmarks = bookmarks,
           onToggleBookmark = { toggleBookmark(it) },
           onRepoClick = { owner, repo ->
             navController.navigate("repo_detail/${Uri.encode(owner)}/${Uri.encode(repo)}")
-          }
+          },
+          onBackClick = { navController.popBackStack() }
         )
       }
       composable(Screen.AiHub.route) {

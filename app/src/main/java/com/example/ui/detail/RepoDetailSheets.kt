@@ -12,6 +12,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,18 +22,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -40,11 +49,13 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,6 +64,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,6 +72,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -73,11 +86,15 @@ import com.example.data.ai.AiUiState
 import com.example.data.model.CreateCommentRequest
 import com.example.data.model.CreateIssueRequest
 import com.example.data.model.GitHubBranch
+import com.example.data.model.GitHubContentItem
 import com.example.data.model.GitHubIssue
 import com.example.data.model.GitHubIssueComment
+import com.example.data.model.UpdateIssueRequest
 import com.example.data.remote.GitHubApiService
 import com.example.data.util.GitHubFormatters
 import com.example.ui.components.MarkdownView
+import com.example.ui.theme.GithubGreenLight
+import com.example.ui.theme.GithubRed
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.launch
 
@@ -87,14 +104,41 @@ fun CodeViewerSheet(
   fileName: String,
   content: String?,
   isLoading: Boolean,
+  siblingFiles: List<GitHubContentItem> = emptyList(),
+  initialSearchQuery: String = "",
   aiRepository: AiRepository,
+  onSelectSibling: (GitHubContentItem) -> Unit = {},
   onDismiss: () -> Unit
 ) {
   val context = LocalContext.current
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var showAiExplanation by remember(fileName) { mutableStateOf(false) }
   var aiState by remember(fileName) { mutableStateOf<AiUiState>(AiUiState.Idle) }
+  var showSearch by remember(fileName) { mutableStateOf(initialSearchQuery.isNotBlank()) }
+  var searchQuery by remember(fileName) { mutableStateOf(initialSearchQuery) }
+  var activeMatchIndex by remember(fileName, searchQuery) { mutableIntStateOf(0) }
+  val listState = rememberLazyListState()
+  val horizontalScroll = rememberScrollState()
   val scope = rememberCoroutineScope()
+
+  val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+  val syntaxColors = remember(isDark) { SyntaxHighlighter.defaultColors(isDark) }
+  val language = remember(fileName) { SyntaxHighlighter.detectLanguage(fileName) }
+  val langBadge = remember(fileName) { SyntaxHighlighter.languageBadge(fileName) }
+
+  val lines = remember(content) { content.orEmpty().lines().take(800) }
+  val matchingLineIndices = remember(lines, searchQuery) {
+    val q = searchQuery.trim().lowercase()
+    if (q.isEmpty()) emptyList()
+    else lines.mapIndexedNotNull { idx, line -> if (line.lowercase().contains(q)) idx else null }
+  }
+
+  LaunchedEffect(matchingLineIndices, activeMatchIndex) {
+    val targetLine = matchingLineIndices.getOrNull(activeMatchIndex)
+    if (targetLine != null && !showAiExplanation) {
+      listState.animateScrollToItem(targetLine)
+    }
+  }
 
   fun explainWithAi() {
     val text = content ?: return
@@ -113,28 +157,65 @@ fun CodeViewerSheet(
         .padding(horizontal = 16.dp)
         .padding(bottom = 24.dp)
     ) {
+      // Header
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
       ) {
-        Text(
-          text = fileName,
-          style = MaterialTheme.typography.titleSmall,
-          fontFamily = JetBrainsMonoFontFamily,
-          color = MaterialTheme.colorScheme.primary,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f)
-        )
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = fileName.substringAfterLast('/'),
+            style = MaterialTheme.typography.titleSmall,
+            fontFamily = JetBrainsMonoFontFamily,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Surface(
+              shape = CircleShape,
+              color = MaterialTheme.colorScheme.primaryContainer
+            ) {
+              Text(
+                text = langBadge,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+              )
+            }
+            if (!isLoading && content != null) {
+              Text(
+                text = "${lines.size} líneas",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+          }
+        }
         if (!content.isNullOrBlank() && !isLoading) {
-          TextButton(
+          IconButton(
+            onClick = { showSearch = !showSearch },
+            modifier = Modifier.testTag("code_search_toggle_btn")
+          ) {
+            Icon(
+              imageVector = if (showSearch) Icons.Default.Close else Icons.Default.Search,
+              contentDescription = "Buscar en archivo",
+              tint = if (showSearch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+            )
+          }
+          IconButton(
             onClick = { if (showAiExplanation) showAiExplanation = false else explainWithAi() },
             modifier = Modifier.testTag("explain_file_ai_btn")
           ) {
-            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(if (showAiExplanation) "Ver código" else stringResource(R.string.explain_with_ai))
+            Icon(
+              imageVector = Icons.Default.AutoAwesome,
+              contentDescription = stringResource(R.string.explain_with_ai),
+              tint = if (showAiExplanation) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+            )
           }
         }
         IconButton(
@@ -147,14 +228,93 @@ fun CodeViewerSheet(
           Icon(Icons.Default.ContentCopy, contentDescription = stringResource(R.string.copy_code))
         }
       }
+
+      // Sibling file quick-jump strip
+      if (siblingFiles.size > 1 && !showAiExplanation) {
+        Spacer(modifier = Modifier.height(6.dp))
+        LazyRow(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          contentPadding = PaddingValues(vertical = 2.dp),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          items(siblingFiles, key = { it.path }) { sibling ->
+            val isCurrent = sibling.path == fileName
+            FilterChip(
+              selected = isCurrent,
+              onClick = { if (!isCurrent) onSelectSibling(sibling) },
+              leadingIcon = {
+                Icon(
+                  Icons.AutoMirrored.Filled.InsertDriveFile,
+                  contentDescription = null,
+                  modifier = Modifier.size(14.dp)
+                )
+              },
+              label = {
+                Text(
+                  text = sibling.name,
+                  fontFamily = JetBrainsMonoFontFamily,
+                  style = MaterialTheme.typography.labelSmall,
+                  maxLines = 1
+                )
+              }
+            )
+          }
+        }
+      }
+
+      // In-file search bar
+      if (showSearch && !showAiExplanation && !isLoading) {
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+          OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text(stringResource(R.string.search_in_file), style = MaterialTheme.typography.bodySmall) },
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("code_in_file_search_input")
+          )
+          if (matchingLineIndices.isNotEmpty()) {
+            Text(
+              text = "${activeMatchIndex + 1}/${matchingLineIndices.size}",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.primary
+            )
+            IconButton(
+              onClick = {
+                activeMatchIndex = if (activeMatchIndex - 1 < 0) matchingLineIndices.lastIndex else activeMatchIndex - 1
+              }
+            ) {
+              Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Anterior")
+            }
+            IconButton(
+              onClick = {
+                activeMatchIndex = (activeMatchIndex + 1) % matchingLineIndices.size
+              }
+            ) {
+              Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Siguiente")
+            }
+          } else if (searchQuery.isNotBlank()) {
+            Text("0/0", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+          }
+        }
+      }
+
+      Spacer(modifier = Modifier.height(8.dp))
       HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-      Spacer(modifier = Modifier.height(10.dp))
+      Spacer(modifier = Modifier.height(8.dp))
 
       when {
         isLoading -> Box(
           modifier = Modifier
             .fillMaxWidth()
-            .height(200.dp),
+            .height(220.dp),
           contentAlignment = Alignment.Center
         ) { CircularProgressIndicator() }
 
@@ -162,7 +322,7 @@ fun CodeViewerSheet(
           Surface(
             modifier = Modifier
               .fillMaxWidth()
-              .heightIn(min = 160.dp, max = 420.dp),
+              .heightIn(min = 160.dp, max = 430.dp),
             color = MaterialTheme.colorScheme.surface,
             shape = MaterialTheme.shapes.small,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
@@ -177,7 +337,7 @@ fun CodeViewerSheet(
                   Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     Spacer(modifier = Modifier.width(10.dp))
-                    Text("Analizando $fileName con Gemini…")
+                    Text("Analizando ${fileName.substringAfterLast('/')} con Gemini…")
                   }
                 }
                 is AiUiState.Streaming -> MarkdownView(content = state.text)
@@ -193,35 +353,44 @@ fun CodeViewerSheet(
         }
 
         else -> {
-          val lines = content.orEmpty().lines().take(350)
+          val activeMatchLine = matchingLineIndices.getOrNull(activeMatchIndex)
           Surface(
             modifier = Modifier
               .fillMaxWidth()
-              .height(420.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
+              .height(430.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.55f else 0.75f),
             shape = MaterialTheme.shapes.small,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
           ) {
-            Column(
-              modifier = Modifier
-                .verticalScroll(rememberScrollState())
-                .horizontalScroll(rememberScrollState())
-                .padding(12.dp)
+            LazyColumn(
+              state = listState,
+              contentPadding = PaddingValues(12.dp),
+              modifier = Modifier.horizontalScroll(horizontalScroll)
             ) {
-              lines.forEachIndexed { idx, line ->
-                Row {
+              itemsIndexed(lines, key = { idx, _ -> idx }) { idx, line ->
+                val isActiveLine = idx == activeMatchLine
+                val highlighted = remember(line, language, syntaxColors, searchQuery, isActiveLine) {
+                  SyntaxHighlighter.highlightLine(
+                    line = line,
+                    language = language,
+                    colors = syntaxColors,
+                    searchQuery = searchQuery,
+                    isActiveMatchLine = isActiveLine
+                  )
+                }
+                Row(modifier = Modifier.padding(vertical = 1.dp)) {
                   Text(
                     text = "${idx + 1}".padStart(4, ' '),
                     fontFamily = JetBrainsMonoFontFamily,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                    color = if (isActiveLine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                   )
                   Spacer(modifier = Modifier.width(10.dp))
                   Text(
-                    text = line,
+                    text = highlighted,
                     fontFamily = JetBrainsMonoFontFamily,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = syntaxColors.default
                   )
                 }
               }
@@ -315,12 +484,15 @@ fun IssueDetailSheet(
   apiService: GitHubApiService,
   hasToken: Boolean,
   onCommentPosted: () -> Unit,
+  onStateChanged: (String) -> Unit = {},
   onDismiss: () -> Unit
 ) {
   val context = LocalContext.current
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var comments by remember(issue.id) { mutableStateOf<List<GitHubIssueComment>>(emptyList()) }
   var isLoading by remember(issue.id) { mutableStateOf(true) }
+  var currentState by remember(issue.id) { mutableStateOf(issue.state) }
+  var isTogglingState by remember(issue.id) { mutableStateOf(false) }
   var newComment by remember { mutableStateOf("") }
   var isSending by remember { mutableStateOf(false) }
   var errorMsg by remember { mutableStateOf<String?>(null) }
@@ -349,18 +521,64 @@ fun IssueDetailSheet(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
       ) {
-        Text(
-          text = "${if (issue.isPullRequest) "PR" else "Issue"} #${issue.number}",
-          style = MaterialTheme.typography.labelLarge,
-          color = MaterialTheme.colorScheme.primary,
-          fontWeight = FontWeight.Bold
-        )
-        IconButton(
-          onClick = {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(issue.htmlUrl)))
+        val stateColor = if (currentState == "open") GithubGreenLight else GithubRed
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Surface(shape = CircleShape, color = stateColor.copy(alpha = 0.2f)) {
+            Text(
+              text = if (currentState == "open") "Abierto" else "Cerrado",
+              style = MaterialTheme.typography.labelSmall,
+              color = stateColor,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+            )
           }
-        ) {
-          Icon(Icons.Default.OpenInBrowser, contentDescription = "Abrir en GitHub")
+          Text(
+            text = "Issue #${issue.number}",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.Bold
+          )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          if (hasToken) {
+            OutlinedButton(
+              onClick = {
+                if (isTogglingState) return@OutlinedButton
+                val next = if (currentState == "open") "closed" else "open"
+                isTogglingState = true
+                scope.launch {
+                  try {
+                    val updated = apiService.updateIssueState(owner, repoName, issue.number, UpdateIssueRequest(next))
+                    currentState = updated.state
+                    onStateChanged(updated.state)
+                    Toast.makeText(
+                      context,
+                      if (updated.state == "closed") "Issue cerrado" else "Issue reabierto",
+                      Toast.LENGTH_SHORT
+                    ).show()
+                  } catch (e: Exception) {
+                    errorMsg = GitHubFormatters.errorMessageSpanish(e)
+                  } finally {
+                    isTogglingState = false
+                  }
+                }
+              },
+              enabled = !isTogglingState,
+              modifier = Modifier.testTag("toggle_issue_state_btn")
+            ) {
+              Text(
+                text = stringResource(if (currentState == "open") R.string.close_issue else R.string.reopen_issue),
+                style = MaterialTheme.typography.labelSmall
+              )
+            }
+          }
+          IconButton(
+            onClick = {
+              context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(issue.htmlUrl)))
+            }
+          ) {
+            Icon(Icons.Default.OpenInBrowser, contentDescription = "Abrir en GitHub")
+          }
         }
       }
 

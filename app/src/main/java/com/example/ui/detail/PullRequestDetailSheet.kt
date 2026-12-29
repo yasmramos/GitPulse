@@ -1,0 +1,665 @@
+package com.example.ui.detail
+
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.MergeType
+import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.data.ai.AiRepository
+import com.example.data.ai.AiUiState
+import com.example.data.model.CreateCommentRequest
+import com.example.data.model.GitHubCheckRun
+import com.example.data.model.GitHubIssue
+import com.example.data.model.GitHubIssueComment
+import com.example.data.model.GitHubPullRequestDetail
+import com.example.data.model.GitHubPullRequestFile
+import com.example.data.model.UpdateIssueRequest
+import com.example.data.remote.GitHubApiService
+import com.example.data.util.GitHubFormatters
+import com.example.ui.components.MarkdownView
+import com.example.ui.theme.GithubAmber
+import com.example.ui.theme.GithubGreenLight
+import com.example.ui.theme.GithubPurple
+import com.example.ui.theme.GithubRed
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PullRequestDetailSheet(
+  owner: String,
+  repoName: String,
+  issue: GitHubIssue,
+  apiService: GitHubApiService,
+  aiRepository: AiRepository,
+  hasToken: Boolean,
+  onCommentPosted: () -> Unit,
+  onStateChanged: (String) -> Unit,
+  onDismiss: () -> Unit
+) {
+  val context = LocalContext.current
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val scope = rememberCoroutineScope()
+
+  var selectedPrTab by remember(issue.id) { mutableIntStateOf(0) }
+  var prDetail by remember(issue.id) { mutableStateOf<GitHubPullRequestDetail?>(null) }
+  var prFiles by remember(issue.id) { mutableStateOf<List<GitHubPullRequestFile>>(emptyList()) }
+  var checkRuns by remember(issue.id) { mutableStateOf<List<GitHubCheckRun>>(emptyList()) }
+  var comments by remember(issue.id) { mutableStateOf<List<GitHubIssueComment>>(emptyList()) }
+  var currentState by remember(issue.id) { mutableStateOf(issue.state) }
+
+  var isLoading by remember(issue.id) { mutableStateOf(true) }
+  var isChecksLoading by remember(issue.id) { mutableStateOf(false) }
+  var errorMsg by remember(issue.id) { mutableStateOf<String?>(null) }
+
+  var newComment by remember { mutableStateOf("") }
+  var isSendingComment by remember { mutableStateOf(false) }
+  var isTogglingState by remember { mutableStateOf(false) }
+  var aiReviewState by remember(issue.id) { mutableStateOf<AiUiState>(AiUiState.Idle) }
+
+  LaunchedEffect(issue.id) {
+    isLoading = true
+    errorMsg = null
+    try {
+      val detail = apiService.getPullRequestDetail(owner, repoName, issue.number)
+      prDetail = detail
+      currentState = detail.state
+      try {
+        prFiles = apiService.getPullRequestFiles(owner, repoName, issue.number)
+      } catch (_: Exception) { }
+      try {
+        comments = apiService.getIssueComments(owner, repoName, issue.number)
+      } catch (_: Exception) { }
+
+      isChecksLoading = true
+      try {
+        checkRuns = apiService.getCheckRuns(owner, repoName, detail.head.sha).checkRuns
+      } catch (_: Exception) {
+      } finally {
+        isChecksLoading = false
+      }
+    } catch (e: Exception) {
+      errorMsg = GitHubFormatters.errorMessageSpanish(e)
+    } finally {
+      isLoading = false
+    }
+  }
+
+  fun requestAiReview() {
+    val detail = prDetail
+    val diffText = buildString {
+      prFiles.take(12).forEach { file ->
+        append("Archivo: ${file.filename} (${file.status}, +${file.additions} -${file.deletions})\n")
+        file.patch?.take(600)?.let { append(it).append("\n\n") }
+      }
+    }.ifBlank { "No se pudieron obtener fragmentos diff." }
+
+    scope.launch {
+      aiRepository.reviewPullRequestStream(
+        repoName = "$owner/$repoName",
+        prNumber = issue.number,
+        prTitle = detail?.title ?: issue.title,
+        prBody = detail?.body ?: issue.body,
+        diffSummary = diffText
+      ).collect { aiReviewState = it }
+    }
+  }
+
+  fun togglePrState() {
+    if (isTogglingState) return
+    val nextState = if (currentState == "open") "closed" else "open"
+    isTogglingState = true
+    scope.launch {
+      try {
+        val updated = apiService.updateIssueState(owner, repoName, issue.number, UpdateIssueRequest(nextState))
+        currentState = updated.state
+        prDetail = prDetail?.copy(state = updated.state)
+        onStateChanged(updated.state)
+        Toast.makeText(
+          context,
+          if (updated.state == "closed") "PR cerrado" else "PR reabierto",
+          Toast.LENGTH_SHORT
+        ).show()
+      } catch (e: Exception) {
+        Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+      } finally {
+        isTogglingState = false
+      }
+    }
+  }
+
+  ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(bottom = 20.dp)
+    ) {
+      // Header
+      Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+          val isMerged = prDetail?.merged == true
+          val badgeColor = when {
+            isMerged -> GithubPurple
+            currentState == "open" -> GithubGreenLight
+            else -> GithubRed
+          }
+          val badgeLabel = when {
+            isMerged -> "Mergeado"
+            prDetail?.isDraft == true -> "Draft"
+            currentState == "open" -> "Abierto"
+            else -> "Cerrado"
+          }
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Surface(shape = CircleShape, color = badgeColor.copy(alpha = 0.2f)) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Icon(Icons.Default.MergeType, contentDescription = null, tint = badgeColor, modifier = Modifier.size(14.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(badgeLabel, style = MaterialTheme.typography.labelSmall, color = badgeColor, fontWeight = FontWeight.Bold)
+              }
+            }
+            Text(
+              text = "PR #${issue.number}",
+              style = MaterialTheme.typography.labelLarge,
+              color = MaterialTheme.colorScheme.primary,
+              fontWeight = FontWeight.Bold
+            )
+          }
+
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            if (hasToken && prDetail?.merged != true) {
+              OutlinedButton(
+                onClick = { togglePrState() },
+                enabled = !isTogglingState,
+                modifier = Modifier.testTag("toggle_pr_state_btn")
+              ) {
+                Text(
+                  text = stringResource(if (currentState == "open") R.string.close_issue else R.string.reopen_issue),
+                  style = MaterialTheme.typography.labelSmall
+                )
+              }
+            }
+            IconButton(
+              onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(issue.htmlUrl))) }
+            ) {
+              Icon(Icons.Default.OpenInBrowser, contentDescription = "Abrir PR en GitHub")
+            }
+          }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+          text = prDetail?.title ?: issue.title,
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Bold,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis
+        )
+
+        prDetail?.let { detail ->
+          Spacer(modifier = Modifier.height(8.dp))
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.primaryContainer) {
+              Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Icon(Icons.Default.AccountTree, contentDescription = null, modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                  text = "${detail.base.ref} ← ${detail.head.ref}",
+                  fontFamily = JetBrainsMonoFontFamily,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+              }
+            }
+            Text(
+              text = "+${detail.additions}",
+              fontFamily = JetBrainsMonoFontFamily,
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+              color = GithubGreenLight
+            )
+            Text(
+              text = "-${detail.deletions}",
+              fontFamily = JetBrainsMonoFontFamily,
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+              color = GithubRed
+            )
+            Text(
+              text = "${detail.changedFiles} archivos",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+        }
+      }
+
+      Spacer(modifier = Modifier.height(8.dp))
+
+      SecondaryTabRow(selectedTabIndex = selectedPrTab) {
+        Tab(
+          selected = selectedPrTab == 0,
+          onClick = { selectedPrTab = 0 },
+          text = { Text(stringResource(R.string.pr_tab_summary)) }
+        )
+        Tab(
+          selected = selectedPrTab == 1,
+          onClick = { selectedPrTab = 1 },
+          text = { Text("${stringResource(R.string.pr_tab_files)} (${prFiles.size})") }
+        )
+        Tab(
+          selected = selectedPrTab == 2,
+          onClick = { selectedPrTab = 2 },
+          text = { Text("${stringResource(R.string.pr_tab_checks)} (${checkRuns.size})") }
+        )
+      }
+
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(min = 240.dp, max = 440.dp)
+      ) {
+        when {
+          isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+          errorMsg != null -> Text(
+            text = errorMsg.orEmpty(),
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier
+              .align(Alignment.Center)
+              .padding(16.dp)
+          )
+          selectedPrTab == 0 -> Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .verticalScroll(rememberScrollState())
+              .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+          ) {
+            // AI Review Button & Card
+            FilledTonalButton(
+              onClick = { requestAiReview() },
+              enabled = aiReviewState !is AiUiState.Loading && aiReviewState !is AiUiState.Streaming,
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("pr_ai_review_btn")
+            ) {
+              Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(8.dp))
+              Text(
+                when (aiReviewState) {
+                  AiUiState.Loading, is AiUiState.Streaming -> "Revisando cambios con Gemini…"
+                  else -> stringResource(R.string.ai_review_pr)
+                }
+              )
+            }
+
+            when (val st = aiReviewState) {
+              is AiUiState.Loading -> LinearAiNotice("Analizando diff y contexto del PR…")
+              is AiUiState.Streaming -> Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+              ) {
+                MarkdownView(content = st.text, modifier = Modifier.padding(12.dp))
+              }
+              is AiUiState.Success -> Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+              ) {
+                MarkdownView(content = st.text, modifier = Modifier.padding(12.dp))
+              }
+              is AiUiState.Error -> Text(st.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+              AiUiState.Idle -> Unit
+            }
+
+            if (!issue.body.isNullOrBlank()) {
+              MarkdownView(content = issue.body)
+            } else {
+              Text("Sin descripción.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text("Comentarios (${comments.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            if (comments.isEmpty()) {
+              Text("Aún no hay comentarios.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+              comments.forEach { c ->
+                Card(
+                  modifier = Modifier.fillMaxWidth(),
+                  colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                  Column(modifier = Modifier.padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                      if (!c.user?.avatarUrl.isNullOrEmpty()) {
+                        AsyncImage(
+                          model = c.user?.avatarUrl,
+                          contentDescription = c.user?.login,
+                          modifier = Modifier.size(20.dp).clip(CircleShape)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                      }
+                      Text(
+                        text = "@${c.user?.login ?: "usuario"} · ${GitHubFormatters.formatRelativeTime(c.createdAt)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                      )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    MarkdownView(content = c.body)
+                  }
+                }
+              }
+            }
+
+            if (hasToken) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                OutlinedTextField(
+                  value = newComment,
+                  onValueChange = { newComment = it },
+                  placeholder = { Text("Comentar en este PR…") },
+                  maxLines = 3,
+                  modifier = Modifier.weight(1f)
+                )
+                FilledIconButton(
+                  onClick = {
+                    val body = newComment.trim()
+                    if (body.isEmpty() || isSendingComment) return@FilledIconButton
+                    isSendingComment = true
+                    scope.launch {
+                      try {
+                        val created = apiService.createIssueComment(owner, repoName, issue.number, CreateCommentRequest(body))
+                        comments = comments + created
+                        newComment = ""
+                        onCommentPosted()
+                        Toast.makeText(context, "Comentario publicado", Toast.LENGTH_SHORT).show()
+                      } catch (e: Exception) {
+                        Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
+                      } finally {
+                        isSendingComment = false
+                      }
+                    }
+                  },
+                  enabled = !isSendingComment && newComment.isNotBlank(),
+                  modifier = Modifier.size(48.dp)
+                ) {
+                  Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Publicar comentario")
+                }
+              }
+            }
+          }
+
+          selectedPrTab == 1 -> {
+            if (prFiles.isEmpty()) {
+              Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                Text("No hay archivos modificados disponibles.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+            } else {
+              LazyColumn(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                items(prFiles, key = { it.filename }) { file ->
+                  DiffFileCard(file = file)
+                }
+              }
+            }
+          }
+
+          selectedPrTab == 2 -> {
+            when {
+              isChecksLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+              checkRuns.isEmpty() -> Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                Text("No se reportaron checks de CI para este commit.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+              else -> LazyColumn(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                items(checkRuns, key = { it.id }) { check ->
+                  val (icon, tint, statusLabel) = when {
+                    check.status != "completed" -> Triple(Icons.Default.Schedule, GithubAmber, "En progreso")
+                    check.conclusion == "success" -> Triple(Icons.Default.CheckCircle, GithubGreenLight, "Éxito")
+                    check.conclusion == "failure" || check.conclusion == "timed_out" -> Triple(Icons.Default.Cancel, GithubRed, "Fallo")
+                    else -> Triple(Icons.Default.Schedule, MaterialTheme.colorScheme.onSurfaceVariant, check.conclusion ?: check.status)
+                  }
+                  Card(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .clip(MaterialTheme.shapes.medium)
+                      .clickable(enabled = !check.htmlUrl.isNullOrBlank()) {
+                        check.htmlUrl?.let { url ->
+                          context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        }
+                      },
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(12.dp),
+                      verticalAlignment = Alignment.CenterVertically
+                    ) {
+                      Icon(icon, contentDescription = statusLabel, tint = tint, modifier = Modifier.size(20.dp))
+                      Spacer(modifier = Modifier.width(10.dp))
+                      Column(modifier = Modifier.weight(1f)) {
+                        Text(check.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(statusLabel, style = MaterialTheme.typography.bodySmall, color = tint)
+                      }
+                      if (!check.htmlUrl.isNullOrBlank()) {
+                        Icon(Icons.Default.OpenInBrowser, contentDescription = "Ver check", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun LinearAiNotice(text: String) {
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    modifier = Modifier.padding(vertical = 4.dp)
+  ) {
+    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+    Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+  }
+}
+
+@Composable
+private fun DiffFileCard(file: GitHubPullRequestFile) {
+  var expanded by remember(file.filename) { mutableStateOf(file.patch != null && file.changes <= 120) }
+  val statusColor = when (file.status) {
+    "added" -> GithubGreenLight
+    "removed" -> GithubRed
+    "renamed" -> GithubPurple
+    else -> GithubAmber
+  }
+
+  Card(
+    modifier = Modifier.fillMaxWidth(),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+  ) {
+    Column {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .clickable { expanded = !expanded }
+          .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Icon(Icons.Default.Code, contentDescription = null, tint = statusColor, modifier = Modifier.size(16.dp))
+        Spacer(modifier = Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = file.filename,
+            fontFamily = JetBrainsMonoFontFamily,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+          )
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(file.status, style = MaterialTheme.typography.labelSmall, color = statusColor)
+            if (file.additions > 0) {
+              Text("+${file.additions}", fontFamily = JetBrainsMonoFontFamily, style = MaterialTheme.typography.labelSmall, color = GithubGreenLight)
+            }
+            if (file.deletions > 0) {
+              Text("-${file.deletions}", fontFamily = JetBrainsMonoFontFamily, style = MaterialTheme.typography.labelSmall, color = GithubRed)
+            }
+          }
+        }
+        Icon(
+          imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+          contentDescription = if (expanded) "Ocultar diff" else "Mostrar diff",
+          tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+      }
+
+      if (expanded) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (file.patch.isNullOrBlank()) {
+          Text(
+            text = "Sin vista previa de diff (archivo binario o demasiado grande).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(12.dp)
+          )
+        } else {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState())
+              .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+              .padding(vertical = 6.dp)
+          ) {
+            file.patch.lines().take(250).forEach { line ->
+              val bgColor = when {
+                line.startsWith("+") && !line.startsWith("+++") -> GithubGreenLight.copy(alpha = 0.16f)
+                line.startsWith("-") && !line.startsWith("---") -> GithubRed.copy(alpha = 0.16f)
+                line.startsWith("@@") -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                else -> Color.Transparent
+              }
+              val textColor = when {
+                line.startsWith("+") && !line.startsWith("+++") -> GithubGreenLight
+                line.startsWith("-") && !line.startsWith("---") -> GithubRed
+                line.startsWith("@@") -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurface
+              }
+              Text(
+                text = line,
+                fontFamily = JetBrainsMonoFontFamily,
+                style = MaterialTheme.typography.labelSmall,
+                color = textColor,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .background(bgColor)
+                  .padding(horizontal = 10.dp, vertical = 1.dp)
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}

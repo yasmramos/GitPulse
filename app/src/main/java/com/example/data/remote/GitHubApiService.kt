@@ -3,18 +3,30 @@ package com.example.data.remote
 import com.example.data.model.CreateCommentRequest
 import com.example.data.model.CreateIssueRequest
 import com.example.data.model.GitHubBranch
+import com.example.data.model.GitHubCheckRunsResponse
+import com.example.data.model.GitHubCodeSearchResponse
 import com.example.data.model.GitHubCommitItem
 import com.example.data.model.GitHubContentItem
 import com.example.data.model.GitHubEvent
 import com.example.data.model.GitHubIssue
 import com.example.data.model.GitHubIssueComment
+import com.example.data.model.GitHubIssueSearchResponse
+import com.example.data.model.GitHubLabel
 import com.example.data.model.GitHubNotification
+import com.example.data.model.GitHubOrg
+import com.example.data.model.GitHubPullRequestDetail
+import com.example.data.model.GitHubPullRequestFile
 import com.example.data.model.GitHubRelease
 import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubUser
+import com.example.data.model.GitHubWorkflowJobsResponse
+import com.example.data.model.GitHubWorkflowRunsResponse
+import com.example.data.model.GraphQLRequest
+import com.example.data.model.GraphQLResponse
 import com.example.data.model.RateLimitResponse
 import com.example.data.model.ReadmeResponse
 import com.example.data.model.RepoSearchResponse
+import com.example.data.model.UpdateIssueRequest
 import com.example.data.model.UserSearchResponse
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -204,6 +216,101 @@ interface GitHubApiService {
 
   @PUT("notifications")
   suspend fun markAllNotificationsRead(): Response<Unit>
+
+  // Issue State Update & Labels
+  @PATCH("repos/{owner}/{repo}/issues/{issue_number}")
+  suspend fun updateIssueState(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("issue_number") issueNumber: Int,
+    @Body request: UpdateIssueRequest
+  ): GitHubIssue
+
+  @GET("repos/{owner}/{repo}/labels")
+  suspend fun getRepoLabels(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Query("per_page") perPage: Int = 30
+  ): List<GitHubLabel>
+
+  // Pull Requests: Details, Diffs & CI Checks
+  @GET("repos/{owner}/{repo}/pulls/{pull_number}")
+  suspend fun getPullRequestDetail(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("pull_number") pullNumber: Int
+  ): GitHubPullRequestDetail
+
+  @GET("repos/{owner}/{repo}/pulls/{pull_number}/files")
+  suspend fun getPullRequestFiles(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("pull_number") pullNumber: Int,
+    @Query("per_page") perPage: Int = 50
+  ): List<GitHubPullRequestFile>
+
+  @GET("repos/{owner}/{repo}/commits/{ref}/check-runs")
+  suspend fun getCheckRuns(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("ref") ref: String,
+    @Query("per_page") perPage: Int = 30
+  ): GitHubCheckRunsResponse
+
+  // GitHub Actions Workflows
+  @GET("repos/{owner}/{repo}/actions/runs")
+  suspend fun getWorkflowRuns(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Query("per_page") perPage: Int = 30
+  ): GitHubWorkflowRunsResponse
+
+  @GET("repos/{owner}/{repo}/actions/runs/{run_id}/jobs")
+  suspend fun getWorkflowRunJobs(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("run_id") runId: Long,
+    @Query("per_page") perPage: Int = 30
+  ): GitHubWorkflowJobsResponse
+
+  @POST("repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs")
+  suspend fun rerunFailedJobs(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("run_id") runId: Long
+  ): Response<Unit>
+
+  // Code Search inside repository
+  @GET("search/code")
+  suspend fun searchCode(
+    @Query("q") query: String,
+    @Query("per_page") perPage: Int = 25
+  ): GitHubCodeSearchResponse
+
+  // Home / My Work endpoints
+  @GET("search/issues")
+  suspend fun searchIssues(
+    @Query("q") query: String,
+    @Query("sort") sort: String = "updated",
+    @Query("order") order: String = "desc",
+    @Query("per_page") perPage: Int = 30
+  ): GitHubIssueSearchResponse
+
+  @GET("user/starred")
+  suspend fun getStarredRepos(
+    @Query("sort") sort: String = "created",
+    @Query("per_page") perPage: Int = 30
+  ): List<GitHubRepo>
+
+  @GET("user/orgs")
+  suspend fun getMyOrgs(
+    @Query("per_page") perPage: Int = 20
+  ): List<GitHubOrg>
+
+  @POST("graphql")
+  suspend fun executeGraphQL(
+    @Body request: GraphQLRequest
+  ): GraphQLResponse
 
   companion object {
     private const val BASE_URL = "https://api.github.com/"
