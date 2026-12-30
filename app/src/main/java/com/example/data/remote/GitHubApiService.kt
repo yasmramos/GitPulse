@@ -218,7 +218,8 @@ interface GitHubApiService {
     @Path("owner") owner: String,
     @Path("repo") repo: String,
     @Query("state") state: String = "open",
-    @Query("per_page") perPage: Int = 30
+    @Query("per_page") perPage: Int = 30,
+    @Query("page") page: Int = 1
   ): List<GitHubIssue>
 
   @POST("repos/{owner}/{repo}/issues")
@@ -267,7 +268,8 @@ interface GitHubApiService {
   @GET("notifications")
   suspend fun getNotifications(
     @Query("all") all: Boolean = false,
-    @Query("per_page") perPage: Int = 40
+    @Query("per_page") perPage: Int = 40,
+    @Query("page") page: Int = 1
   ): List<GitHubNotification>
 
   @PATCH("notifications/threads/{thread_id}")
