@@ -5,7 +5,9 @@ import com.example.data.remote.HttpCacheResponseInterceptor
 import com.example.data.remote.OfflineCacheInterceptor
 import com.example.data.remote.OfflineCacheMissException
 import java.io.File
+import java.util.concurrent.TimeUnit
 import okhttp3.Cache
+import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.mockwebserver.MockResponse
@@ -83,6 +85,37 @@ class OfflineCacheTest {
     client(online = true).newCall(authorizedRequest("/user/repos")).execute().use {
       assertEquals(200, it.code)
       assertEquals("cached", it.body?.string())
+    }
+  }
+
+  @Test
+  fun `entry survives a 304 revalidation and is still served offline`() {
+    server.enqueue(
+      MockResponse()
+        .setBody("body-v1")
+        .setHeader("ETag", "\"v1\"")
+        .setHeader("Cache-Control", "no-cache")
+    )
+    val request = authorizedRequest("/repos/yasmramos/GitPulse")
+
+    client(online = true).newCall(request).execute().use { assertEquals(200, it.code) }
+
+    server.enqueue(
+      MockResponse()
+        .setResponseCode(304)
+        .setHeader("ETag", "\"v1\"")
+        .setHeader("Cache-Control", "no-cache")
+    )
+    val revalidate = request.newBuilder()
+      .cacheControl(CacheControl.Builder().maxAge(0, TimeUnit.SECONDS).build())
+      .build()
+    client(online = true).newCall(revalidate).execute().use { assertEquals(200, it.code) }
+
+    server.shutdown()
+
+    client(online = false).newCall(request).execute().use {
+      assertEquals(200, it.code)
+      assertEquals("body-v1", it.body?.string())
     }
   }
 
