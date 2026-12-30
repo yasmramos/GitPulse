@@ -75,7 +75,7 @@ class GitPulseWidgetProvider : AppWidgetProvider() {
         try {
           val api = GitHubApiService.create(
             tokenProvider = { token },
-            cacheDir = context.applicationContext.cacheDir,
+            cacheDir = context.applicationContext.filesDir,
             isOnline = { GitHubCacheManager.isNetworkConnected(context) }
           )
           val unread = api.getNotifications(all = false, perPage = 30)

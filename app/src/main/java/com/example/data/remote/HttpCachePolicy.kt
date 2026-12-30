@@ -11,6 +11,17 @@ internal object HttpCachePolicy {
   private const val SLOW_MAX_AGE_SECONDS = 300
   private const val DEFAULT_MAX_AGE_SECONDS = 120
 
+  /**
+   * Cache-Control written for responses we may store. It must be `public`: OkHttp refuses to
+   * keep a response to a request that carried `Authorization` unless it is public, s-maxage or
+   * must-revalidate, so the previous `private, max-age=...` silently disabled the disk cache
+   * for every signed-in user. The cache directory is app-private, so `public` exposes nothing.
+   */
+  fun cacheControlHeader(path: String): String? {
+    val maxAge = maxAgeSeconds(path) ?: return null
+    return "public, max-age=$maxAge"
+  }
+
   fun maxAgeSeconds(path: String): Int? {
     if (isDownload(path)) return null
     return when {

@@ -70,9 +70,7 @@ class AppSnapshotCache private constructor(
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
 
-  private val dir = File(context.applicationContext.cacheDir, "api_snapshots").apply {
-    if (!exists()) mkdirs()
-  }
+  private val dir = GitHubCacheManager.snapshotCacheDir(context)
 
   private val moshi: Moshi = Moshi.Builder()
     .addLast(KotlinJsonAdapterFactory())

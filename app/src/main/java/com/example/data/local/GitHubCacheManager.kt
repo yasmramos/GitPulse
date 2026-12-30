@@ -16,15 +16,20 @@ object GitHubCacheManager {
   @Volatile
   private var coilConfigured = false
 
-  fun httpCacheDir(context: Context): File =
-    File(context.applicationContext.cacheDir, "github_http_cache").apply {
-      if (!exists()) mkdirs()
-    }
+  // Offline data lives in filesDir: the OS is free to wipe cacheDir whenever storage is tight,
+  // which silently emptied the offline copies exactly when the user had no connection.
+  fun httpCacheDir(context: Context): File = durableDir(context, "github_http_cache")
 
-  fun imageCacheDir(context: Context): File =
-    File(context.applicationContext.cacheDir, "image_cache").apply {
-      if (!exists()) mkdirs()
-    }
+  fun imageCacheDir(context: Context): File = durableDir(context, "image_cache")
+
+  fun snapshotCacheDir(context: Context): File = durableDir(context, "api_snapshots")
+
+  private fun durableDir(context: Context, name: String): File {
+    val appCtx = context.applicationContext
+    val legacy = File(appCtx.cacheDir, name)
+    if (legacy.exists()) deleteDirContents(legacy)
+    return File(appCtx.filesDir, name).apply { if (!exists()) mkdirs() }
+  }
 
   fun ensureCoilConfigured(context: Context) {
     if (coilConfigured) return

@@ -48,6 +48,7 @@ import com.example.data.ai.AiRepository
 import com.example.data.ai.FirebaseAiRepository
 import com.example.data.local.BookmarkDatabase
 import com.example.data.local.BookmarkEntity
+import com.example.data.local.BookmarksOfflineRepository
 import com.example.data.local.GitHubCacheManager
 import com.example.data.local.SettingsRepository
 import com.example.data.local.StartTab
@@ -90,7 +91,7 @@ fun GitPulseApp(
   val apiService = remember(settingsRepository, context) {
     GitHubApiService.create(
       tokenProvider = { settingsRepository.currentToken() },
-      cacheDir = context.applicationContext.cacheDir,
+      cacheDir = context.applicationContext.filesDir,
       isOnline = { GitHubCacheManager.isNetworkConnected(context) }
     )
   }
@@ -157,6 +158,11 @@ fun GitPulseApp(
             ownerAvatarUrl = repo.owner.avatarUrl
           )
         )
+        // Cache the README and root tree right away, so the bookmark is readable offline
+        // without waiting for the manual "Sincronizar offline" action.
+        if (GitHubCacheManager.isNetworkConnected(context)) {
+          BookmarksOfflineRepository(context).syncRepo(apiService, repo.owner.login, repo.name)
+        }
       }
     }
   }

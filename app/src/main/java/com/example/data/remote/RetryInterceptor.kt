@@ -18,7 +18,9 @@ internal class RetryInterceptor(
 
   override fun intercept(chain: Interceptor.Chain): Response {
     val request = chain.request()
-    if (!request.method.equals("GET", ignoreCase = true)) return chain.proceed(request)
+    if (!request.method.equals("GET", ignoreCase = true) || request.cacheControl.onlyIfCached) {
+      return chain.proceed(request)
+    }
 
     var attempt = 0
     while (true) {
