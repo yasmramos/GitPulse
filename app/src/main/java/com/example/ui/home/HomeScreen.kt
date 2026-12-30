@@ -138,20 +138,20 @@ fun HomeScreen(
       return
     }
     val cacheKey = "home:summary"
-    val cached = if (!fromRefresh) {
-      snapshotCache.load(cacheKey, CachedHomeSummary::class.java, freshTtlMs = 2L * 60_000L)
-    } else {
-      null
-    }
-    if (cached != null) {
-      currentUser = cached.value.user
-      orgs = cached.value.orgs
-      openIssuesCount = cached.value.openIssuesCount
-      openPrsCount = cached.value.openPrsCount
-      if (cached.isFresh) return
-    }
-    if (fromRefresh) isRefreshing = true
     scope.launch {
+      val cached = if (!fromRefresh) {
+        snapshotCache.load(cacheKey, CachedHomeSummary::class.java, freshTtlMs = 2L * 60_000L)
+      } else {
+        null
+      }
+      if (cached != null) {
+        currentUser = cached.value.user
+        orgs = cached.value.orgs
+        openIssuesCount = cached.value.openIssuesCount
+        openPrsCount = cached.value.openPrsCount
+        if (cached.isFresh) return@launch
+      }
+      if (fromRefresh) isRefreshing = true
       var loadedUser = currentUser
       var loadedOrgs = orgs
       var loadedIssues = openIssuesCount

@@ -137,65 +137,65 @@ fun InboxScreen(
     val trendingKey = "inbox:trending:${recentDateIso(7)}"
     val myReposKey = "inbox:my_repos"
 
-    val hasCachedFallback = when (section) {
-      InboxSection.NOTIFICATIONS -> {
-        if (!hasToken) {
-          isLoading = false
-          isRefreshing = false
-          return
-        }
-        val cachedNotifs = if (!fromRefresh) {
-          snapshotCache.loadList(notifKey, GitHubNotification::class.java, freshTtlMs = 60_000L)
-        } else null
-        val cachedEvents = if (!fromRefresh) {
-          snapshotCache.loadList(eventsKey, GitHubEvent::class.java, freshTtlMs = 2L * 60_000L)
-        } else null
-        if (cachedNotifs != null) {
-          notifications = cachedNotifs.value
-          if (cachedEvents != null) events = cachedEvents.value
-          isLoading = false
-          if (cachedNotifs.isFresh) return
-          true
-        } else {
-          false
-        }
-      }
-      InboxSection.TRENDING -> {
-        val cachedTrending = if (!fromRefresh) {
-          snapshotCache.loadList(trendingKey, GitHubRepo::class.java, freshTtlMs = 10L * 60_000L)
-        } else null
-        if (cachedTrending != null) {
-          trendingRepos = cachedTrending.value
-          isLoading = false
-          if (cachedTrending.isFresh) return
-          true
-        } else {
-          false
-        }
-      }
-      InboxSection.MY_REPOS -> {
-        if (!hasToken) {
-          isLoading = false
-          isRefreshing = false
-          return
-        }
-        val cachedMine = if (!fromRefresh) {
-          snapshotCache.loadList(myReposKey, GitHubRepo::class.java, freshTtlMs = 3L * 60_000L)
-        } else null
-        if (cachedMine != null) {
-          myRepos = cachedMine.value
-          isLoading = false
-          if (cachedMine.isFresh) return
-          true
-        } else {
-          false
-        }
-      }
-    }
-
-    if (fromRefresh) isRefreshing = true else if (!hasCachedFallback) isLoading = true
-
     scope.launch {
+      val hasCachedFallback = when (section) {
+        InboxSection.NOTIFICATIONS -> {
+          if (!hasToken) {
+            isLoading = false
+            isRefreshing = false
+            return@launch
+          }
+          val cachedNotifs = if (!fromRefresh) {
+            snapshotCache.loadList(notifKey, GitHubNotification::class.java, freshTtlMs = 60_000L)
+          } else null
+          val cachedEvents = if (!fromRefresh) {
+            snapshotCache.loadList(eventsKey, GitHubEvent::class.java, freshTtlMs = 2L * 60_000L)
+          } else null
+          if (cachedNotifs != null) {
+            notifications = cachedNotifs.value
+            if (cachedEvents != null) events = cachedEvents.value
+            isLoading = false
+            if (cachedNotifs.isFresh) return@launch
+            true
+          } else {
+            false
+          }
+        }
+        InboxSection.TRENDING -> {
+          val cachedTrending = if (!fromRefresh) {
+            snapshotCache.loadList(trendingKey, GitHubRepo::class.java, freshTtlMs = 10L * 60_000L)
+          } else null
+          if (cachedTrending != null) {
+            trendingRepos = cachedTrending.value
+            isLoading = false
+            if (cachedTrending.isFresh) return@launch
+            true
+          } else {
+            false
+          }
+        }
+        InboxSection.MY_REPOS -> {
+          if (!hasToken) {
+            isLoading = false
+            isRefreshing = false
+            return@launch
+          }
+          val cachedMine = if (!fromRefresh) {
+            snapshotCache.loadList(myReposKey, GitHubRepo::class.java, freshTtlMs = 3L * 60_000L)
+          } else null
+          if (cachedMine != null) {
+            myRepos = cachedMine.value
+            isLoading = false
+            if (cachedMine.isFresh) return@launch
+            true
+          } else {
+            false
+          }
+        }
+      }
+
+      if (fromRefresh) isRefreshing = true else if (!hasCachedFallback) isLoading = true
+
       try {
         when (section) {
           InboxSection.NOTIFICATIONS -> {

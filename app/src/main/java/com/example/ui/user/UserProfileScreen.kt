@@ -128,44 +128,42 @@ fun UserProfileScreen(
 
   fun persistProfileBundle() {
     val u = user ?: return
-    snapshotCache.save(
-      profileCacheKey,
-      CachedUserProfileBundle(
-        user = u,
-        repos = userRepos,
-        orgMembers = orgMembers,
-        orgProjects = orgProjects,
-        calendar = calendar,
-        isFollowing = isFollowing,
-        isOwnProfile = isOwnProfile
-      ),
-      CachedUserProfileBundle::class.java
+    val bundle = CachedUserProfileBundle(
+      user = u,
+      repos = userRepos,
+      orgMembers = orgMembers,
+      orgProjects = orgProjects,
+      calendar = calendar,
+      isFollowing = isFollowing,
+      isOwnProfile = isOwnProfile
     )
+    scope.launch {
+      snapshotCache.save(profileCacheKey, bundle, CachedUserProfileBundle::class.java)
+    }
   }
 
   fun loadProfile(forceRefresh: Boolean = false) {
     errorMessage = null
-    val cached = if (!forceRefresh) {
-      snapshotCache.load(profileCacheKey, CachedUserProfileBundle::class.java, freshTtlMs = 5L * 60_000L)
-    } else null
-    if (cached != null) {
-      val b = cached.value
-      user = b.user
-      userRepos = b.repos
-      orgMembers = b.orgMembers
-      orgProjects = b.orgProjects
-      calendar = b.calendar
-      isFollowing = b.isFollowing
-      isOwnProfile = b.isOwnProfile
-      isLoading = false
-      if (cached.isFresh) return
-    } else {
-      isLoading = true
-      orgMembers = emptyList()
-      orgProjects = emptyList()
-    }
-
     scope.launch {
+      val cached = if (!forceRefresh) {
+        snapshotCache.load(profileCacheKey, CachedUserProfileBundle::class.java, freshTtlMs = 5L * 60_000L)
+      } else null
+      if (cached != null) {
+        val b = cached.value
+        user = b.user
+        userRepos = b.repos
+        orgMembers = b.orgMembers
+        orgProjects = b.orgProjects
+        calendar = b.calendar
+        isFollowing = b.isFollowing
+        isOwnProfile = b.isOwnProfile
+        isLoading = false
+        if (cached.isFresh) return@launch
+      } else {
+        isLoading = true
+        orgMembers = emptyList()
+        orgProjects = emptyList()
+      }
       try {
         val loadedUser = apiService.getUser(username)
         user = loadedUser

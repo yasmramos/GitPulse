@@ -80,7 +80,7 @@ object GitHubCacheManager {
     return count
   }
 
-  fun clearAllCaches(context: Context): Int {
+  suspend fun clearAllCaches(context: Context): Int {
     val appCtx = context.applicationContext
     var removed = 0
     removed += clearHttpCache(appCtx)

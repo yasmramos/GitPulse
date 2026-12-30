@@ -247,24 +247,24 @@ fun RepoDetailScreen(
     errorMessage = null
     isReadmeOfflineCopy = false
 
-    val cachedSnapshot = if (!forceRefresh) snapshotCache.loadRepoSnapshot(owner, repoName) else null
-    if (cachedSnapshot != null) {
-      repo = cachedSnapshot.value.repo
-      selectedBranch = cachedSnapshot.value.repo.defaultBranch ?: "main"
-      if (cachedSnapshot.value.branches.isNotEmpty()) {
-        branches = cachedSnapshot.value.branches
-      }
-      val cachedMd = cachedSnapshot.value.readme ?: readmeCache.load(owner, repoName)
-      if (!cachedMd.isNullOrBlank()) {
-        readmeText = cachedMd
-      }
-      isLoading = false
-      if (cachedSnapshot.isFresh) return
-    } else {
-      isLoading = true
-    }
-
     scope.launch {
+      val cachedSnapshot = if (!forceRefresh) snapshotCache.loadRepoSnapshot(owner, repoName) else null
+      if (cachedSnapshot != null) {
+        repo = cachedSnapshot.value.repo
+        selectedBranch = cachedSnapshot.value.repo.defaultBranch ?: "main"
+        if (cachedSnapshot.value.branches.isNotEmpty()) {
+          branches = cachedSnapshot.value.branches
+        }
+        val cachedMd = cachedSnapshot.value.readme ?: readmeCache.load(owner, repoName)
+        if (!cachedMd.isNullOrBlank()) {
+          readmeText = cachedMd
+        }
+        isLoading = false
+        if (cachedSnapshot.isFresh) return@launch
+      } else {
+        isLoading = true
+      }
+
       try {
         val loaded = apiService.getRepository(owner, repoName)
         repo = loaded
@@ -416,17 +416,16 @@ fun RepoDetailScreen(
 
   fun loadContents(path: String, branch: String = selectedBranch, forceRefresh: Boolean = false) {
     codeError = null
-    val cachedDir = if (!forceRefresh) snapshotCache.loadDirContents(owner, repoName, branch, path) else null
-    if (cachedDir != null) {
-      contents = cachedDir.value
-      currentPath = path
-      isCodeLoading = false
-      if (cachedDir.isFresh) return
-    } else {
-      isCodeLoading = true
-    }
-
     scope.launch {
+      val cachedDir = if (!forceRefresh) snapshotCache.loadDirContents(owner, repoName, branch, path) else null
+      if (cachedDir != null) {
+        contents = cachedDir.value
+        currentPath = path
+        isCodeLoading = false
+        if (cachedDir.isFresh) return@launch
+      } else {
+        isCodeLoading = true
+      }
       try {
         val raw = if (path.isBlank()) {
           apiService.getRootContents(owner, repoName, ref = branch)
@@ -458,23 +457,22 @@ fun RepoDetailScreen(
   fun openFilePath(path: String, highlightQuery: String = "", forceRefresh: Boolean = false) {
     viewingFileName = path
     viewingSearchHint = highlightQuery
-    val cachedFile = if (!forceRefresh) {
-      snapshotCache.loadFileContent(owner, repoName, selectedBranch, path)
-    } else {
-      null
-    }
-    if (cachedFile != null) {
-      viewingFileSha = cachedFile.value.sha
-      viewingFileContent = cachedFile.value.content
-      isFileLoading = false
-      if (cachedFile.isFresh) return
-    } else {
-      viewingFileContent = null
-      viewingFileSha = null
-      isFileLoading = true
-    }
-
     scope.launch {
+      val cachedFile = if (!forceRefresh) {
+        snapshotCache.loadFileContent(owner, repoName, selectedBranch, path)
+      } else {
+        null
+      }
+      if (cachedFile != null) {
+        viewingFileSha = cachedFile.value.sha
+        viewingFileContent = cachedFile.value.content
+        isFileLoading = false
+        if (cachedFile.isFresh) return@launch
+      } else {
+        viewingFileContent = null
+        viewingFileSha = null
+        isFileLoading = true
+      }
       try {
         val response = apiService.getFileContent(owner, repoName, path, ref = selectedBranch)
         viewingFileSha = response.sha
@@ -520,15 +518,15 @@ fun RepoDetailScreen(
   fun loadCommits(branch: String = selectedBranch, forceRefresh: Boolean = false) {
     commitsError = null
     val cacheKey = "commits:${owner.lowercase()}/${repoName.lowercase()}:$branch"
-    val cached = if (!forceRefresh) snapshotCache.loadList(cacheKey, GitHubCommitItem::class.java) else null
-    if (cached != null) {
-      commits = cached.value
-      isCommitsLoading = false
-      if (cached.isFresh) return
-    } else {
-      isCommitsLoading = true
-    }
     scope.launch {
+      val cached = if (!forceRefresh) snapshotCache.loadList(cacheKey, GitHubCommitItem::class.java) else null
+      if (cached != null) {
+        commits = cached.value
+        isCommitsLoading = false
+        if (cached.isFresh) return@launch
+      } else {
+        isCommitsLoading = true
+      }
       try {
         val fresh = apiService.getCommits(owner, repoName, sha = branch)
         commits = fresh
@@ -544,16 +542,16 @@ fun RepoDetailScreen(
   fun loadIssues(state: String, forceRefresh: Boolean = false) {
     issuesError = null
     val cacheKey = "issues:${owner.lowercase()}/${repoName.lowercase()}:$state"
-    val cached = if (!forceRefresh) snapshotCache.loadList(cacheKey, GitHubIssue::class.java) else null
-    if (cached != null) {
-      issues = cached.value
-      issueState = state
-      isIssuesLoading = false
-      if (cached.isFresh) return
-    } else {
-      isIssuesLoading = true
-    }
     scope.launch {
+      val cached = if (!forceRefresh) snapshotCache.loadList(cacheKey, GitHubIssue::class.java) else null
+      if (cached != null) {
+        issues = cached.value
+        issueState = state
+        isIssuesLoading = false
+        if (cached.isFresh) return@launch
+      } else {
+        isIssuesLoading = true
+      }
       try {
         val fresh = apiService.getIssues(owner, repoName, state = state, perPage = 50)
         issues = fresh
@@ -575,15 +573,15 @@ fun RepoDetailScreen(
   fun loadWorkflowRuns(forceRefresh: Boolean = false) {
     actionsError = null
     val cacheKey = "workflows:${owner.lowercase()}/${repoName.lowercase()}"
-    val cached = if (!forceRefresh) snapshotCache.loadList(cacheKey, GitHubWorkflowRun::class.java) else null
-    if (cached != null) {
-      workflowRuns = cached.value
-      isActionsLoading = false
-      if (cached.isFresh) return
-    } else {
-      isActionsLoading = true
-    }
     scope.launch {
+      val cached = if (!forceRefresh) snapshotCache.loadList(cacheKey, GitHubWorkflowRun::class.java) else null
+      if (cached != null) {
+        workflowRuns = cached.value
+        isActionsLoading = false
+        if (cached.isFresh) return@launch
+      } else {
+        isActionsLoading = true
+      }
       try {
         val fresh = apiService.getWorkflowRuns(owner, repoName).workflowRuns
         workflowRuns = fresh
@@ -599,15 +597,15 @@ fun RepoDetailScreen(
   fun loadReleases(forceRefresh: Boolean = false) {
     releasesError = null
     val cacheKey = "releases:${owner.lowercase()}/${repoName.lowercase()}"
-    val cached = if (!forceRefresh) snapshotCache.loadList(cacheKey, GitHubRelease::class.java) else null
-    if (cached != null) {
-      releases = cached.value
-      isReleasesLoading = false
-      if (cached.isFresh) return
-    } else {
-      isReleasesLoading = true
-    }
     scope.launch {
+      val cached = if (!forceRefresh) snapshotCache.loadList(cacheKey, GitHubRelease::class.java) else null
+      if (cached != null) {
+        releases = cached.value
+        isReleasesLoading = false
+        if (cached.isFresh) return@launch
+      } else {
+        isReleasesLoading = true
+      }
       try {
         val fresh = apiService.getReleases(owner, repoName)
         releases = fresh
@@ -1448,7 +1446,7 @@ fun RepoDetailScreen(
       onFileCommitted = { newContent, newSha ->
         viewingFileContent = newContent
         viewingFileSha = newSha
-        snapshotCache.saveFileContent(owner, repoName, selectedBranch, file, newSha, newContent)
+        scope.launch { snapshotCache.saveFileContent(owner, repoName, selectedBranch, file, newSha, newContent) }
         if (file.substringAfterLast('/').equals("README.md", ignoreCase = true)) {
           readmeText = newContent
           isReadmeOfflineCopy = false
@@ -1564,7 +1562,10 @@ fun RepoDetailScreen(
       onCreated = { created ->
         if (issueState == "open") {
           issues = listOf(created) + issues
-          snapshotCache.saveList("issues:${owner.lowercase()}/${repoName.lowercase()}:$issueState", issues, GitHubIssue::class.java)
+          val updatedIssues = issues
+          scope.launch {
+            snapshotCache.saveList("issues:${owner.lowercase()}/${repoName.lowercase()}:$issueState", updatedIssues, GitHubIssue::class.java)
+          }
         }
         Toast.makeText(context, "Issue #${created.number} creado", Toast.LENGTH_SHORT).show()
       },
@@ -1681,7 +1682,9 @@ fun RepoDetailScreen(
       aiRepository = aiRepository,
       onCreated = { created ->
         releases = listOf(created) + releases
-        snapshotCache.saveList("releases:${owner.lowercase()}/${repoName.lowercase()}", releases, GitHubRelease::class.java)
+        scope.launch {
+          snapshotCache.saveList("releases:${owner.lowercase()}/${repoName.lowercase()}", releases, GitHubRelease::class.java)
+        }
         Toast.makeText(context, "Release ${created.tagName} publicada", Toast.LENGTH_SHORT).show()
       },
       onDismiss = { showCreateReleaseDialog = false }
@@ -1696,7 +1699,9 @@ fun RepoDetailScreen(
       apiService = apiService,
       onUpdated = { updated ->
         releases = releases.map { if (it.id == updated.id) updated else it }
-        snapshotCache.saveList("releases:${owner.lowercase()}/${repoName.lowercase()}", releases, GitHubRelease::class.java)
+        scope.launch {
+          snapshotCache.saveList("releases:${owner.lowercase()}/${repoName.lowercase()}", releases, GitHubRelease::class.java)
+        }
         Toast.makeText(context, "Release ${updated.tagName} actualizada", Toast.LENGTH_SHORT).show()
       },
       onDismiss = { editingRelease = null }
@@ -1768,11 +1773,13 @@ fun RepoDetailScreen(
       onOpenCollaborators = { showCollaboratorsDialog = true },
       onUpdated = { updated ->
         repo = updated
-        snapshotCache.saveRepoSnapshot(
-          owner = owner,
-          repo = repoName,
-          snapshot = CachedRepoSnapshot(repo = updated, branches = branches, readme = readmeText)
-        )
+        scope.launch {
+          snapshotCache.saveRepoSnapshot(
+            owner = owner,
+            repo = repoName,
+            snapshot = CachedRepoSnapshot(repo = updated, branches = branches, readme = readmeText)
+          )
+        }
         Toast.makeText(context, "Ajustes del repositorio guardados", Toast.LENGTH_SHORT).show()
       },
       onDismiss = { showRepoSettingsDialog = false }

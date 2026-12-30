@@ -187,56 +187,6 @@ fun ExploreScreen(
     val issueKey = "explore:issues:$cleanQuery"
     val codeKey = "explore:code:$codeQuery"
 
-    if (canUseCache) {
-      errorMessage = null
-      when (type) {
-        SearchType.REPOSITORIES -> {
-          val cached = snapshotCache.load(repoKey, RepoSearchResponse::class.java, freshTtlMs = 5L * 60_000L)
-          if (cached != null) {
-            totalCount = cached.value.totalCount
-            repoResults = cached.value.items
-            currentPage = 1
-            isLoading = false
-            if (cached.isFresh) return
-            hasCachedFallback = true
-          }
-        }
-        SearchType.USERS -> {
-          val cached = snapshotCache.load(userKey, UserSearchResponse::class.java, freshTtlMs = 5L * 60_000L)
-          if (cached != null) {
-            totalCount = cached.value.totalCount
-            userResults = cached.value.items
-            currentPage = 1
-            isLoading = false
-            if (cached.isFresh) return
-            hasCachedFallback = true
-          }
-        }
-        SearchType.ISSUES -> {
-          val cached = snapshotCache.load(issueKey, GitHubIssueSearchResponse::class.java, freshTtlMs = 5L * 60_000L)
-          if (cached != null) {
-            totalCount = cached.value.totalCount
-            issueResults = cached.value.items
-            currentPage = 1
-            isLoading = false
-            if (cached.isFresh) return
-            hasCachedFallback = true
-          }
-        }
-        SearchType.CODE -> if (token.isNotBlank()) {
-          val cached = snapshotCache.load(codeKey, GitHubCodeSearchResponse::class.java, freshTtlMs = 5L * 60_000L)
-          if (cached != null) {
-            totalCount = cached.value.totalCount
-            codeResults = cached.value.items
-            currentPage = 1
-            isLoading = false
-            if (cached.isFresh) return
-            hasCachedFallback = true
-          }
-        }
-      }
-    }
-
     if (!append) {
       if (fromRefresh) isRefreshing = true else if (!hasCachedFallback) isLoading = true
       errorMessage = null
@@ -245,6 +195,56 @@ fun ExploreScreen(
     }
 
     coroutineScope.launch {
+      if (canUseCache) {
+        errorMessage = null
+        when (type) {
+          SearchType.REPOSITORIES -> {
+            val cached = snapshotCache.load(repoKey, RepoSearchResponse::class.java, freshTtlMs = 5L * 60_000L)
+            if (cached != null) {
+              totalCount = cached.value.totalCount
+              repoResults = cached.value.items
+              currentPage = 1
+              isLoading = false
+              if (cached.isFresh) return@launch
+              hasCachedFallback = true
+            }
+          }
+          SearchType.USERS -> {
+            val cached = snapshotCache.load(userKey, UserSearchResponse::class.java, freshTtlMs = 5L * 60_000L)
+            if (cached != null) {
+              totalCount = cached.value.totalCount
+              userResults = cached.value.items
+              currentPage = 1
+              isLoading = false
+              if (cached.isFresh) return@launch
+              hasCachedFallback = true
+            }
+          }
+          SearchType.ISSUES -> {
+            val cached = snapshotCache.load(issueKey, GitHubIssueSearchResponse::class.java, freshTtlMs = 5L * 60_000L)
+            if (cached != null) {
+              totalCount = cached.value.totalCount
+              issueResults = cached.value.items
+              currentPage = 1
+              isLoading = false
+              if (cached.isFresh) return@launch
+              hasCachedFallback = true
+            }
+          }
+          SearchType.CODE -> if (token.isNotBlank()) {
+            val cached = snapshotCache.load(codeKey, GitHubCodeSearchResponse::class.java, freshTtlMs = 5L * 60_000L)
+            if (cached != null) {
+              totalCount = cached.value.totalCount
+              codeResults = cached.value.items
+              currentPage = 1
+              isLoading = false
+              if (cached.isFresh) return@launch
+              hasCachedFallback = true
+            }
+          }
+        }
+      }
+
       try {
         when (type) {
           SearchType.REPOSITORIES -> {

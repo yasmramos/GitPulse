@@ -13,6 +13,7 @@ import com.example.data.ai.ChatRole
 import com.example.data.local.AiChatHistoryStore
 import com.example.data.local.AiChatSession
 import com.example.data.local.AppSnapshotCache
+import kotlinx.coroutines.runBlocking
 import com.example.data.local.BookmarkEntity
 import com.example.data.local.BookmarksOfflineRepository
 import com.example.data.local.CachedHomeSummary
@@ -455,7 +456,7 @@ class GitPulseUnitAndRobolectricTest {
   }
 
   @Test
-  fun `app snapshot cache and github cache manager store hydrate track stats and clear`() {
+  fun `app snapshot cache and github cache manager store hydrate track stats and clear`() = runBlocking {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val cache = AppSnapshotCache.getInstance(context)
     GitHubCacheManager.clearAllCaches(context)

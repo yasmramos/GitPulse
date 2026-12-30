@@ -136,7 +136,8 @@ fun SettingsScreen(
   var offlineStats by remember { mutableStateOf(offlineRepo.stats()) }
   var httpStats by remember { mutableStateOf(GitHubCacheManager.httpCacheStats(context)) }
   var imageStats by remember { mutableStateOf(GitHubCacheManager.imageCacheStats(context)) }
-  var snapshotStats by remember { mutableStateOf(snapshotCache.stats()) }
+  var snapshotStats by remember { mutableStateOf(0 to 0L) }
+  val coroutineScope = rememberCoroutineScope()
   var showEditProfileDialog by remember { mutableStateOf(false) }
   var showEmailsDialog by remember { mutableStateOf(false) }
   var showSshGpgDialog by remember { mutableStateOf(false) }
@@ -147,18 +148,16 @@ fun SettingsScreen(
     offlineStats = offlineRepo.stats()
     httpStats = GitHubCacheManager.httpCacheStats(context)
     imageStats = GitHubCacheManager.imageCacheStats(context)
-    snapshotStats = snapshotCache.stats()
+    coroutineScope.launch { snapshotStats = snapshotCache.stats() }
   }
 
   fun invalidateAccountCaches() {
     GitHubCacheManager.clearHttpCache(context)
-    snapshotCache.clear()
+    coroutineScope.launch { snapshotCache.clear() }
     // READMEs of private repositories must not survive a logout or account switch.
     readmeCache.clear()
     refreshCacheStats()
   }
-
-  val coroutineScope = rememberCoroutineScope()
 
   val exportBackupLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.CreateDocument("application/json")
@@ -831,9 +830,11 @@ fun SettingsScreen(
             OutlinedButton(
               enabled = totalCachedFiles > 0,
               onClick = {
-                val removed = GitHubCacheManager.clearAllCaches(context)
-                refreshCacheStats()
-                Toast.makeText(context, "$removed archivos eliminados de caché", Toast.LENGTH_SHORT).show()
+                coroutineScope.launch {
+                  val removed = GitHubCacheManager.clearAllCaches(context)
+                  refreshCacheStats()
+                  Toast.makeText(context, "$removed archivos eliminados de caché", Toast.LENGTH_SHORT).show()
+                }
               },
               modifier = Modifier
                 .weight(1f)
