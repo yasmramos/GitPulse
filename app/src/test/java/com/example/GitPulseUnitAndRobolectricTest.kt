@@ -446,13 +446,21 @@ class GitPulseUnitAndRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     configureAppCheck(context, Intent())
     val apps = FirebaseApp.getApps(context)
-    // CI runs without google-services.json for forks and external PRs; skip instead of failing.
-    assumeTrue("google-services.json no configurado: test omitido", apps.isNotEmpty())
+    // CI runs without google-services.json for forks, external PRs and when the secret is missing.
+    assumeTrue(
+      "google-services.json no configurado: comprobación de Firebase omitida",
+      apps.isNotEmpty()
+    )
     val defaultApp = FirebaseApp.getInstance()
-    assertEquals("gen-lang-client-0741758164", defaultApp.options.projectId)
-    assertEquals("1:217496500411:android:f536012642aed0b4fe519e", defaultApp.options.applicationId)
-    val model = Firebase.ai.generativeModel("gemini-4-hydrogen")
-    assertNotNull(model)
+    try {
+      // Never hardcode the project or app id: forks and CI secrets may point to another project.
+      assertEquals(context.packageName, defaultApp.options.applicationId)
+      assertTrue(!defaultApp.options.projectId.isNullOrBlank())
+      assertNotNull(Firebase.ai.generativeModel("gemini-4-hydrogen"))
+    } finally {
+      // The default app is process-wide state; leaving it configured leaks into other tests.
+      runCatching { defaultApp.delete() }
+    }
   }
 
   @Test
