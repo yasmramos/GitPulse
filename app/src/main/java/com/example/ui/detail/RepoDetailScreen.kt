@@ -78,6 +78,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -165,19 +166,19 @@ fun RepoDetailScreen(
   var readmeText by remember { mutableStateOf<String?>(null) }
   var isReadmeOfflineCopy by remember { mutableStateOf(false) }
   var aiState by remember { mutableStateOf<AiUiState>(AiUiState.Idle) }
-  var selectedTab by remember { mutableStateOf(DetailTab.README) }
+  var selectedTab by rememberSaveable { mutableStateOf(DetailTab.README) }
   var isLoading by remember { mutableStateOf(true) }
   var errorMessage by remember { mutableStateOf<String?>(null) }
 
   // Branches
-  var selectedBranch by remember { mutableStateOf("main") }
+  var selectedBranch by rememberSaveable { mutableStateOf("main") }
   var branches by remember { mutableStateOf<List<GitHubBranch>>(emptyList()) }
   var showBranchPicker by remember { mutableStateOf(false) }
   var showCreateBranchDialog by remember { mutableStateOf(false) }
   var showCompareBranchesSheet by remember { mutableStateOf(false) }
 
   // Code Explorer State
-  var currentPath by remember { mutableStateOf("") }
+  var currentPath by rememberSaveable { mutableStateOf("") }
   var contents by remember { mutableStateOf<List<GitHubContentItem>>(emptyList()) }
   var isCodeLoading by remember { mutableStateOf(false) }
   var codeError by remember { mutableStateOf<String?>(null) }
@@ -203,10 +204,10 @@ fun RepoDetailScreen(
   var selectedCommitSha by remember { mutableStateOf<String?>(null) }
 
   // Issues & PRs State
-  var issueState by remember { mutableStateOf("open") }
-  var issueTypeFilter by remember { mutableStateOf(IssueTypeFilter.ALL) }
-  var issueQuery by remember { mutableStateOf("") }
-  var selectedLabelFilter by remember { mutableStateOf<String?>(null) }
+  var issueState by rememberSaveable { mutableStateOf("open") }
+  var issueTypeFilter by rememberSaveable { mutableStateOf(IssueTypeFilter.ALL) }
+  var issueQuery by rememberSaveable { mutableStateOf("") }
+  var selectedLabelFilter by rememberSaveable { mutableStateOf<String?>(null) }
   var repoLabels by remember { mutableStateOf<List<GitHubLabel>>(emptyList()) }
   var issues by remember { mutableStateOf<List<GitHubIssue>>(emptyList()) }
   var isIssuesLoading by remember { mutableStateOf(false) }

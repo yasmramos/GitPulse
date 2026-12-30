@@ -110,8 +110,8 @@ fun InboxScreen(
   var selectedSection by rememberSaveable {
     mutableStateOf(if (hasToken) InboxSection.NOTIFICATIONS else InboxSection.TRENDING)
   }
-  var showAllNotifications by remember { mutableStateOf(settingsRepository.inboxDefaultAll.value) }
-  var reasonFilter by remember { mutableStateOf("all") }
+  var showAllNotifications by rememberSaveable { mutableStateOf(settingsRepository.inboxDefaultAll.value) }
+  var reasonFilter by rememberSaveable { mutableStateOf("all") }
 
   val snapshotCache = remember(context) { AppSnapshotCache.getInstance(context) }
   var notifications by remember { mutableStateOf<List<GitHubNotification>>(emptyList()) }
