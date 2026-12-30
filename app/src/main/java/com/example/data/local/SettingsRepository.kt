@@ -207,10 +207,10 @@ class SettingsRepository(context: Context) {
     _notificationsEnabled.value = enabled
   }
 
-  fun getLastSeenNotificationId(): String? = prefs.getString(KEY_LAST_NOTIF_ID, null)
+  fun getLastSeenNotificationAt(): String? = prefs.getString(KEY_LAST_NOTIF_AT, null)
 
-  fun saveLastSeenNotificationId(id: String) {
-    prefs.edit().putString(KEY_LAST_NOTIF_ID, id).apply()
+  fun saveLastSeenNotificationAt(updatedAt: String) {
+    prefs.edit().putString(KEY_LAST_NOTIF_AT, updatedAt).apply()
   }
 
   fun saveAccount(label: String, tokenValue: String) {
@@ -369,7 +369,7 @@ class SettingsRepository(context: Context) {
     private const val KEY_RECENT_SEARCHES = "recent_searches"
     private const val KEY_RECENT_REPOS = "recent_repos"
     private const val KEY_NOTIFICATIONS_ENABLED = "bg_notifications_enabled"
-    private const val KEY_LAST_NOTIF_ID = "last_seen_notif_id"
+    private const val KEY_LAST_NOTIF_AT = "last_seen_notif_at"
     private const val KEY_SAVED_ACCOUNTS = "saved_accounts"
     private const val KEY_OAUTH_CLIENT_ID = "oauth_client_id"
     private const val SEPARATOR = "\u001F"
