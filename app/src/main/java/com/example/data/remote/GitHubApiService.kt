@@ -1010,11 +1010,6 @@ interface GitHubApiService {
       val logging = HttpLoggingInterceptor().apply {
         level = HttpLoggingInterceptor.Level.BASIC
       }
-      val offlineCacheControl = CacheControl.Builder()
-        .onlyIfCached()
-        .maxStale(MAX_STALE_SECONDS, TimeUnit.SECONDS)
-        .build()
-
       val clientBuilder = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
@@ -1025,7 +1020,7 @@ interface GitHubApiService {
       }
 
       clientBuilder.addInterceptor { chain ->
-        var request = chain.request()
+        val request = chain.request()
         val builder = request.newBuilder()
           .header("Accept", "application/vnd.github+json")
           .header("User-Agent", "GitPulse-Android/1.2")
@@ -1034,42 +1029,12 @@ interface GitHubApiService {
         if (shouldSendToken(request.url.host, token)) {
           builder.header("Authorization", "Bearer $token")
         }
-
-        val isGet = request.method.equals("GET", ignoreCase = true)
-        if (cacheDir != null && isGet && !isOnline()) {
-          builder.cacheControl(offlineCacheControl)
-        }
-        request = builder.build()
-
-        try {
-          chain.proceed(request)
-        } catch (e: IOException) {
-          if (cacheDir != null && isGet) {
-            val fallbackReq = request.newBuilder()
-              .cacheControl(offlineCacheControl)
-              .build()
-            chain.proceed(fallbackReq)
-          } else {
-            throw e
-          }
-        }
+        chain.proceed(builder.build())
       }
 
       if (cacheDir != null) {
-        clientBuilder.addNetworkInterceptor { chain ->
-          val request = chain.request()
-          val response = chain.proceed(request)
-          if (!request.method.equals("GET", ignoreCase = true) || !response.isSuccessful) {
-            return@addNetworkInterceptor response
-          }
-          val maxAgeSeconds = HttpCachePolicy.maxAgeSeconds(request.url.encodedPath)
-            ?: return@addNetworkInterceptor response
-          val visibility = if (request.header("Authorization") != null) "private" else "public"
-          response.newBuilder()
-            .removeHeader("Pragma")
-            .header("Cache-Control", "$visibility, max-age=$maxAgeSeconds")
-            .build()
-        }
+        clientBuilder.addInterceptor(OfflineCacheInterceptor(isOnline))
+        clientBuilder.addNetworkInterceptor(HttpCacheResponseInterceptor())
       }
 
       val client = clientBuilder

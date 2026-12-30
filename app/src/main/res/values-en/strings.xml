@@ -147,6 +147,7 @@
     <string name="file_history">File history</string>
     <string name="copy_permalink">Copy link</string>
     <string name="file_blame">Blame</string>
+    <string name="offline_banner">Offline · showing saved copies</string>
     <string name="sync_offline">Sync offline</string>
     <string name="export_backup">Export JSON</string>
     <string name="import_backup">Import JSON</string>

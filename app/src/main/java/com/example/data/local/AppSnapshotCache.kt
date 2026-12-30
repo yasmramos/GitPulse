@@ -70,9 +70,7 @@ class AppSnapshotCache private constructor(
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
 
-  private val dir = File(context.applicationContext.cacheDir, "api_snapshots").apply {
-    if (!exists()) mkdirs()
-  }
+  private val dir = GitHubCacheManager.snapshotCacheDir(context)
 
   private val moshi: Moshi = Moshi.Builder()
     .addLast(KotlinJsonAdapterFactory())
@@ -91,6 +89,39 @@ class AppSnapshotCache private constructor(
     val hex = digest.joinToString("") { "%02x".format(it) }.take(28)
     return File(dir, "$hex.json")
   }
+
+  private val pinnedFile = File(dir, PINNED_INDEX_NAME)
+
+  /** Keys that must survive pruning and staleness, typically repositories saved by the user. */
+  private fun pinnedKeys(): Set<String> = try {
+    if (!pinnedFile.exists()) emptySet()
+    else pinnedFile.readLines(Charsets.UTF_8).filter { it.isNotBlank() }.toSet()
+  } catch (_: Exception) {
+    emptySet()
+  }
+
+  private fun writePinnedKeys(keys: Set<String>) {
+    try {
+      if (keys.isEmpty()) pinnedFile.delete()
+      else pinnedFile.writeText(keys.sorted().joinToString("\n"), Charsets.UTF_8)
+    } catch (_: Exception) { }
+  }
+
+  private fun isPinnedKey(key: String): Boolean = key in pinnedKeys()
+
+  suspend fun setPinned(key: String, pinned: Boolean) = withContext(ioDispatcher) {
+    val keys = pinnedKeys().toMutableSet()
+    val changed = if (pinned) keys.add(key) else keys.remove(key)
+    if (changed) writePinnedKeys(keys)
+  }
+
+  suspend fun isPinned(key: String): Boolean = withContext(ioDispatcher) { isPinnedKey(key) }
+
+  suspend fun pinRepo(owner: String, repo: String) = setPinned(repoKey(owner, repo), true)
+
+  suspend fun unpinRepo(owner: String, repo: String) = setPinned(repoKey(owner, repo), false)
+
+  private fun repoKey(owner: String, repo: String) = "repo:${owner.lowercase()}/${repo.lowercase()}"
 
   suspend fun <T> save(key: String, value: T, rawClass: Class<T>) = withContext(ioDispatcher) {
     try {
@@ -154,7 +185,7 @@ class AppSnapshotCache private constructor(
   }
 
   suspend fun saveRepoSnapshot(owner: String, repo: String, snapshot: CachedRepoSnapshot) {
-    save("repo:${owner.lowercase()}/${repo.lowercase()}", snapshot, CachedRepoSnapshot::class.java)
+    save(repoKey(owner, repo), snapshot, CachedRepoSnapshot::class.java)
   }
 
   suspend fun loadRepoSnapshot(
@@ -162,7 +193,7 @@ class AppSnapshotCache private constructor(
     repo: String,
     freshTtlMs: Long = 3L * 60_000L
   ): CacheLookupResult<CachedRepoSnapshot>? =
-    load("repo:${owner.lowercase()}/${repo.lowercase()}", CachedRepoSnapshot::class.java, freshTtlMs)
+    load(repoKey(owner, repo), CachedRepoSnapshot::class.java, freshTtlMs)
 
   suspend fun saveDirContents(
     owner: String,
@@ -237,7 +268,8 @@ class AppSnapshotCache private constructor(
     val file = keyFile(key)
     if (!file.exists() || file.length() == 0L) return null
     val envelope = envelopeAdapter.fromJson(file.readText(Charsets.UTF_8)) ?: return null
-    if ((now - envelope.savedAtMs) > maxStaleMs) {
+    val effectiveMaxStale = if (isPinnedKey(key)) Long.MAX_VALUE else maxStaleMs
+    if ((now - envelope.savedAtMs) > effectiveMaxStale) {
       file.delete()
       return null
     }
@@ -248,14 +280,16 @@ class AppSnapshotCache private constructor(
 
   private fun pruneIfNeeded() {
     try {
-      val files = dir.listFiles()?.filter { it.isFile } ?: return
+      val files = dir.listFiles()?.filter { it.isFile && it.name != PINNED_INDEX_NAME } ?: return
       val totalBytes = files.sumOf { it.length() }
       if (files.size <= MAX_FILES && totalBytes <= MAX_DISK_BYTES) return
+      val protectedNames = pinnedKeys().mapTo(HashSet()) { keyFile(it).name }
       val sorted = files.sortedBy { it.lastModified() }
       var currentCount = files.size
       var currentBytes = totalBytes
       for (file in sorted) {
         if (currentCount <= MAX_FILES && currentBytes <= MAX_DISK_BYTES) break
+        if (file.name in protectedNames) continue
         val len = file.length()
         if (file.delete()) {
           currentCount--
@@ -267,7 +301,7 @@ class AppSnapshotCache private constructor(
 
   suspend fun stats(): Pair<Int, Long> = withContext(ioDispatcher) {
     try {
-      val files = dir.listFiles()?.filter { it.isFile }.orEmpty()
+      val files = dir.listFiles()?.filter { it.isFile && it.name != PINNED_INDEX_NAME }.orEmpty()
       files.size to files.sumOf { it.length() }
     } catch (_: Exception) {
       0 to 0L
@@ -276,6 +310,7 @@ class AppSnapshotCache private constructor(
 
   suspend fun clear(): Int = withContext(ioDispatcher) {
     memoryCache.evictAll()
+    pinnedFile.delete()
     try {
       val files = dir.listFiles()?.filter { it.isFile }.orEmpty()
       var count = 0
@@ -289,6 +324,7 @@ class AppSnapshotCache private constructor(
   companion object {
     const val DEFAULT_FRESH_TTL_MS = 3L * 60_000L
     const val DEFAULT_MAX_STALE_MS = 7L * 24L * 60L * 60L * 1000L
+    private const val PINNED_INDEX_NAME = "pinned.keys"
     private const val MAX_FILES = 350
     private const val MAX_DISK_BYTES = 25L * 1024L * 1024L
 
