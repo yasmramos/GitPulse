@@ -148,6 +148,7 @@
     <string name="copy_permalink">Copiar enlace</string>
     <string name="file_blame">Autoría (Blame)</string>
     <string name="sync_offline">Sincronizar offline</string>
+    <string name="offline_banner">Sin conexión · mostrando copias guardadas</string>
     <string name="export_backup">Exportar JSON</string>
     <string name="import_backup">Importar JSON</string>
     <string name="org_members">Miembros públicos</string>

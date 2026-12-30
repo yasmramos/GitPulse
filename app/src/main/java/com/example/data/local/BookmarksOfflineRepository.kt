@@ -52,6 +52,8 @@ class BookmarksOfflineRepository(context: Context) {
 
   suspend fun syncRepo(apiService: GitHubApiService, owner: String, repo: String): Boolean =
     withContext(Dispatchers.IO) {
+      val snapshotCache = AppSnapshotCache.getInstance(appContext)
+      snapshotCache.pinRepo(owner, repo)
       var syncedAny = false
       var repoInfo: GitHubRepo? = null
       var branches: List<GitHubBranch> = emptyList()
@@ -83,7 +85,7 @@ class BookmarksOfflineRepository(context: Context) {
       // it the screen had no repository object and showed a bare error even though the README
       // and file tree were already on disk.
       if (repoInfo != null) {
-        AppSnapshotCache.getInstance(appContext).saveRepoSnapshot(
+        snapshotCache.saveRepoSnapshot(
           owner = owner,
           repo = repo,
           snapshot = CachedRepoSnapshot(repo = repoInfo, branches = branches, readme = readme)

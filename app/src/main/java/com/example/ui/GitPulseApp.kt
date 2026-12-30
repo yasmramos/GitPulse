@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.net.Uri
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -47,6 +48,7 @@ import com.example.R
 import com.example.data.ai.AiRepository
 import com.example.data.ai.FirebaseAiRepository
 import com.example.data.local.BookmarkDatabase
+import com.example.data.local.AppSnapshotCache
 import com.example.data.local.BookmarkEntity
 import com.example.data.local.BookmarksOfflineRepository
 import com.example.data.local.GitHubCacheManager
@@ -54,6 +56,7 @@ import com.example.data.local.SettingsRepository
 import com.example.data.local.StartTab
 import com.example.data.model.GitHubRepo
 import com.example.data.remote.GitHubApiService
+import com.example.ui.components.OfflineBanner
 import com.example.notifications.AppShortcutsManager
 import com.example.notifications.GitPulseWidgetProvider
 import com.example.notifications.NotificationsScheduler
@@ -143,7 +146,10 @@ fun GitPulseApp(
     coroutineScope.launch {
       if (bookmarkedIds.contains(repo.id)) {
         bookmarkDao.deleteBookmarkById(repo.id)
+        AppSnapshotCache.getInstance(context).unpinRepo(repo.owner.login, repo.name)
       } else {
+        // Pinned snapshots survive both the cache prune and the staleness window.
+        AppSnapshotCache.getInstance(context).pinRepo(repo.owner.login, repo.name)
         bookmarkDao.insertBookmark(
           BookmarkEntity(
             id = repo.id,
@@ -237,11 +243,17 @@ fun GitPulseApp(
             StartTab.EXPLORE -> Screen.Explore.route
           }
         }
-        NavHost(
-          navController = navController,
-          startDestination = initialDestination,
-          modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding())
+        Column(
+          modifier = Modifier
+            .fillMaxSize()
+            .padding(bottom = innerPadding.calculateBottomPadding())
         ) {
+          OfflineBanner()
+          NavHost(
+            navController = navController,
+            startDestination = initialDestination,
+            modifier = Modifier.weight(1f)
+          ) {
       composable(Screen.Home.route) {
         HomeScreen(
           apiService = apiService,
@@ -380,6 +392,7 @@ fun GitPulseApp(
           onBackClick = { navController.popBackStack() }
         )
       }
+    }
     }
   }
   }
