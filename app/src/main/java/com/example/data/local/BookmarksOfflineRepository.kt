@@ -67,7 +67,7 @@ class BookmarksOfflineRepository(context: Context) {
   private fun treeKey(owner: String, repo: String, branch: String) =
     "tree:${owner.lowercase()}/${repo.lowercase()}:${branch.lowercase()}"
 
-  private suspend fun saveTree(owner: String, repo: String, branch: String, entries: List<GitHubTreeEntry>) {
+  suspend fun saveTree(owner: String, repo: String, branch: String, entries: List<GitHubTreeEntry>) {
     if (entries.size > MAX_TREE_ENTRIES) return
     AppSnapshotCache.getInstance(appContext)
       .saveList(treeKey(owner, repo, branch), entries, GitHubTreeEntry::class.java)
@@ -89,6 +89,28 @@ class BookmarksOfflineRepository(context: Context) {
       ?.value
       ?: return null
     return contentsForPath(entries, path)
+  }
+
+  /**
+   * Single place that decides where the file listing of [path] comes from when the network fails.
+   * It used to live inline in the detail screen, and every new source (root copy, tree) had to be
+   * remembered there; a missed branch is exactly what left the Código tab showing a 504.
+   */
+  suspend fun loadContentsFallback(
+    owner: String,
+    repo: String,
+    branch: String,
+    path: String
+  ): List<GitHubContentItem>? {
+    val snapshotCache = AppSnapshotCache.getInstance(appContext)
+    snapshotCache.loadDirContents(owner, repo, branch, path)?.value?.let { return it }
+    if (branch.isNotBlank()) {
+      snapshotCache.loadDirContents(owner, repo, "", path)?.value?.let { return it }
+    }
+    if (path.isBlank()) {
+      loadRootContents(owner, repo)?.let { return it }
+    }
+    return contentsFromTree(owner, repo, branch, path)
   }
 
   fun isSynced(owner: String, repo: String): Boolean {

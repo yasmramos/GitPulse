@@ -444,15 +444,9 @@ fun RepoDetailScreen(
         }
       } catch (e: Exception) {
         if (cachedDir == null) {
-          val cachedRoot = if (path.isBlank()) {
-            snapshotCache.loadDirContents(owner, repoName, "", "")?.value
-              ?: offlineRepo.loadRootContents(owner, repoName)
-          } else {
-            null
-          }
-          val fromTree = cachedRoot ?: offlineRepo.contentsFromTree(owner, repoName, branch, path)
-          if (fromTree != null) {
-            contents = fromTree
+          val offlineContents = offlineRepo.loadContentsFallback(owner, repoName, branch, path)
+          if (offlineContents != null) {
+            contents = offlineContents
             currentPath = path
           } else {
             codeError = GitHubFormatters.errorMessageSpanish(e)
