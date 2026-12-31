@@ -146,6 +146,21 @@ data class GitHubBranchCommitRef(
 )
 
 @JsonClass(generateAdapter = true)
+data class GitHubTreeEntry(
+  @Json(name = "path") val path: String,
+  @Json(name = "type") val type: String,
+  @Json(name = "sha") val sha: String = "",
+  @Json(name = "size") val size: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubTree(
+  @Json(name = "sha") val sha: String = "",
+  @Json(name = "truncated") val truncated: Boolean = false,
+  @Json(name = "tree") val tree: List<GitHubTreeEntry> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
 data class GitHubBranch(
   @Json(name = "name") val name: String,
   @Json(name = "protected") val isProtected: Boolean = false,

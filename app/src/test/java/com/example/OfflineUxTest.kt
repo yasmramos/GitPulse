@@ -13,7 +13,9 @@ import com.example.R
 import com.example.data.local.AppSnapshotCache
 import com.example.data.local.CachedFileContent
 import com.example.data.local.CachedRepoSnapshot
+import com.example.data.model.GitHubContentItem
 import com.example.data.model.GitHubRepo
+import com.example.data.model.GitHubTreeEntry
 import com.example.data.model.GitHubUser
 import com.example.ui.components.OfflineBanner
 import com.example.ui.theme.GitPulseTheme
@@ -87,5 +89,41 @@ class OfflineUxTest {
 
     cache.unpinRepo("octo", "pinned")
     assertTrue(!cache.isPinned("repo:octo/pinned"))
+  }
+
+  @Test
+  fun `pinning a repo also protects its folder listings and tree`() = runBlocking {
+    val cache = AppSnapshotCache.getInstance(context)
+    cache.clear()
+
+    cache.pinRepo("octo", "tree")
+    cache.saveDirContents("octo", "tree", "main", "", listOf(GitHubContentItem(name = "src", path = "src", type = "dir")))
+    cache.saveList(
+      "tree:octo/tree:main",
+      listOf(GitHubTreeEntry(path = "src", type = "tree")),
+      GitHubTreeEntry::class.java
+    )
+    cache.saveDirContents("octo", "other", "main", "", listOf(GitHubContentItem(name = "x", path = "x", type = "file")))
+
+    assertTrue(cache.isPinned("dir:octo/tree:main:"))
+    assertTrue(cache.isPinned("tree:octo/tree:main"))
+    assertTrue(cache.isPinned("repo:octo/tree"))
+
+    assertTrue(!cache.isPinned("dir:octo/other:main:"))
+
+    repeat(420) { index ->
+      cache.save("filler2:$index", CachedFileContent(content = "y".repeat(160)), CachedFileContent::class.java)
+    }
+
+    assertNotNull("La carpeta raíz del repo guardado sobrevive al prune", cache.loadDirContents("octo", "tree", "main", ""))
+    assertNotNull(
+      "El árbol del repo guardado sobrevive al prune",
+      cache.loadList("tree:octo/tree:main", GitHubTreeEntry::class.java)
+    )
+    assertNull("La carpeta de un repo no guardado se descarta", cache.loadDirContents("octo", "other", "main", ""))
+
+    cache.unpinRepo("octo", "tree")
+    assertTrue(!cache.isPinned("dir:octo/tree:main:"))
+    assertTrue(!cache.isPinned("repo:octo/tree"))
   }
 }

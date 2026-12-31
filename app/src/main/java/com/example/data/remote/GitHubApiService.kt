@@ -48,6 +48,7 @@ import com.example.data.model.GitHubRelease
 import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubSshKey
 import com.example.data.model.GitHubTag
+import com.example.data.model.GitHubTree
 import com.example.data.model.GitHubUser
 import com.example.data.model.GitHubWorkflowJobsResponse
 import com.example.data.model.GitHubWorkflowRunsResponse
@@ -189,6 +190,14 @@ interface GitHubApiService {
     @Path("path", encoded = true) path: String,
     @Query("ref") ref: String? = null
   ): ReadmeResponse
+
+  @GET("repos/{owner}/{repo}/git/trees/{tree_sha}")
+  suspend fun getTree(
+    @Path("owner") owner: String,
+    @Path("repo") repo: String,
+    @Path("tree_sha") treeSha: String,
+    @Query("recursive") recursive: Int? = 1
+  ): GitHubTree
 
   @GET("repos/{owner}/{repo}/branches")
   suspend fun getBranches(

@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.data.model.GitHubBranch
 import com.example.data.model.GitHubContentItem
 import com.example.data.model.GitHubRepo
+import com.example.data.model.GitHubTreeEntry
 import com.example.data.remote.GitHubApiService
 import com.example.data.util.GitHubFormatters
 import com.squareup.moshi.Moshi
@@ -46,6 +47,33 @@ class BookmarksOfflineRepository(context: Context) {
     null
   }
 
+  private fun treeKey(owner: String, repo: String, branch: String) =
+    "tree:${owner.lowercase()}/${repo.lowercase()}:${branch.lowercase()}"
+
+  private suspend fun saveTree(owner: String, repo: String, branch: String, entries: List<GitHubTreeEntry>) {
+    if (entries.size > MAX_TREE_ENTRIES) return
+    AppSnapshotCache.getInstance(appContext)
+      .saveList(treeKey(owner, repo, branch), entries, GitHubTreeEntry::class.java)
+  }
+
+  /**
+   * Directory listing rebuilt from the saved git tree. One recursive tree request during the
+   * sync is what makes every folder of the repository browsable offline, instead of only the
+   * root listing that [saveRootContents] keeps.
+   */
+  suspend fun contentsFromTree(
+    owner: String,
+    repo: String,
+    branch: String,
+    path: String
+  ): List<GitHubContentItem>? {
+    val entries = AppSnapshotCache.getInstance(appContext)
+      .loadList(treeKey(owner, repo, branch), GitHubTreeEntry::class.java)
+      ?.value
+      ?: return null
+    return contentsForPath(entries, path)
+  }
+
   fun isSynced(owner: String, repo: String): Boolean {
     return treeFile(owner, repo).exists() || readmeCache.load(owner, repo) != null
   }
@@ -58,6 +86,7 @@ class BookmarksOfflineRepository(context: Context) {
       var repoInfo: GitHubRepo? = null
       var branches: List<GitHubBranch> = emptyList()
       var readme: String? = null
+      var rootItems: List<GitHubContentItem>? = null
 
       try {
         repoInfo = apiService.getRepository(owner, repo)
@@ -75,11 +104,25 @@ class BookmarksOfflineRepository(context: Context) {
         }
       } catch (_: Exception) { }
       try {
-        val rootItems = apiService.getRootContents(owner, repo)
+        rootItems = apiService.getRootContents(owner, repo)
           .sortedWith(compareBy({ it.type != "dir" }, { it.name.lowercase() }))
         saveRootContents(owner, repo, rootItems)
         syncedAny = true
       } catch (_: Exception) { }
+
+      val defaultBranch = repoInfo?.defaultBranch.orEmpty()
+      if (rootItems != null) {
+        snapshotCache.saveDirContents(owner, repo, defaultBranch, "", rootItems)
+        if (defaultBranch.isNotBlank()) {
+          snapshotCache.saveDirContents(owner, repo, "", "", rootItems)
+        }
+      }
+      if (repoInfo != null) {
+        try {
+          val tree = apiService.getTree(owner, repo, defaultBranch.ifBlank { "HEAD" })
+          if (tree.tree.isNotEmpty()) saveTree(owner, repo, defaultBranch, tree.tree)
+        } catch (_: Exception) { }
+      }
 
       // The full snapshot is what lets RepoDetailScreen open the repo with no network: without
       // it the screen had no repository object and showed a bare error even though the README
@@ -108,5 +151,28 @@ class BookmarksOfflineRepository(context: Context) {
     count
   } catch (_: Exception) {
     0
+  }
+
+  companion object {
+    private const val MAX_TREE_ENTRIES = 20_000
+
+    /** Keeps only the direct children of [path] so a tree entry looks like a contents entry. */
+    fun contentsForPath(entries: List<GitHubTreeEntry>, path: String): List<GitHubContentItem>? {
+      val prefix = path.trim('/').let { if (it.isEmpty()) "" else "$it/" }
+      val items = entries.mapNotNull { entry ->
+        if (entry.type != "blob" && entry.type != "tree") return@mapNotNull null
+        if (!entry.path.startsWith(prefix)) return@mapNotNull null
+        val name = entry.path.removePrefix(prefix)
+        if (name.isEmpty() || name.contains('/')) return@mapNotNull null
+        GitHubContentItem(
+          name = name,
+          path = entry.path,
+          type = if (entry.type == "tree") "dir" else "file",
+          size = entry.size
+        )
+      }
+      if (items.isEmpty()) return null
+      return items.sortedWith(compareBy({ it.type != "dir" }, { it.name.lowercase() }))
+    }
   }
 }
