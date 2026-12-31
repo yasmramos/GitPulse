@@ -294,6 +294,18 @@ class AppSnapshotCache private constructor(
   suspend fun loadReleases(owner: String, repo: String) =
     loadList(releasesKey(owner, repo), GitHubRelease::class.java)
 
+  private fun fileKey(owner: String, repo: String, branch: String, path: String) =
+    "file:${repoScope(owner, repo)}:$branch:$path"
+
+  /**
+   * Cheap existence check (no JSON parsing) so the file list can flag the entries that were never
+   * downloaded and therefore cannot be opened without network.
+   */
+  fun hasFileContent(owner: String, repo: String, branch: String, path: String): Boolean {
+    val key = fileKey(owner, repo, branch, path)
+    return memoryCache.get(key) != null || keyFile(key).exists()
+  }
+
   suspend fun saveFileContent(
     owner: String,
     repo: String,
@@ -303,7 +315,7 @@ class AppSnapshotCache private constructor(
     content: String
   ) {
     save(
-      key = "file:${owner.lowercase()}/${repo.lowercase()}:$branch:$path",
+      key = fileKey(owner, repo, branch, path),
       value = CachedFileContent(sha = sha, content = content),
       rawClass = CachedFileContent::class.java
     )
@@ -317,7 +329,7 @@ class AppSnapshotCache private constructor(
     freshTtlMs: Long = 30L * 60_000L
   ): CacheLookupResult<CachedFileContent>? =
     load(
-      key = "file:${owner.lowercase()}/${repo.lowercase()}:$branch:$path",
+      key = fileKey(owner, repo, branch, path),
       rawClass = CachedFileContent::class.java,
       freshTtlMs = freshTtlMs
     )

@@ -155,6 +155,8 @@
     <string name="saved_size_suffix">· %1$s en disco</string>
     <string name="saved_sync_all_done">%1$d de %2$d guardados para lectura offline</string>
     <string name="saved_auto_refresh">Actualizando %1$d guardado(s) antiguo(s)…</string>
+    <string name="file_not_downloaded">Este archivo no se descargó al sincronizar. Ábrelo con conexión y quedará disponible sin red.</string>
+    <string name="file_not_downloaded_short">No descargado</string>
     <string name="offline_banner">Sin conexión · mostrando copias guardadas</string>
     <string name="export_backup">Exportar JSON</string>
     <string name="import_backup">Importar JSON</string>

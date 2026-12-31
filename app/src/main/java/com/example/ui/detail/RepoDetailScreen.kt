@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ForkRight
@@ -76,6 +77,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -117,6 +119,7 @@ import com.example.data.util.GitHubFormatters
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.MarkdownView
+import com.example.ui.components.rememberIsOnline
 import com.example.ui.theme.GithubGreenLight
 import com.example.ui.theme.GithubPurple
 import com.example.ui.theme.GithubRed
@@ -185,6 +188,9 @@ fun RepoDetailScreen(
   var viewingFileName by remember { mutableStateOf<String?>(null) }
   var viewingFileContent by remember { mutableStateOf<String?>(null) }
   var viewingFileSha by remember { mutableStateOf<String?>(null) }
+  var cachedFilesRevision by remember { mutableIntStateOf(0) }
+  val isOnline = rememberIsOnline()
+  val fileNotDownloadedMessage = stringResource(R.string.file_not_downloaded)
   var viewingSearchHint by remember { mutableStateOf("") }
   var isFileLoading by remember { mutableStateOf(false) }
   var showCreateFileDialog by remember { mutableStateOf(false) }
@@ -485,10 +491,15 @@ fun RepoDetailScreen(
         viewingFileContent = displayText
         if (decoded.isNotBlank()) {
           snapshotCache.saveFileContent(owner, repoName, selectedBranch, path, response.sha, displayText)
+          cachedFilesRevision++
         }
       } catch (e: Exception) {
         if (cachedFile == null) {
-          viewingFileContent = GitHubFormatters.errorMessageSpanish(e)
+          viewingFileContent = if (!isOnline) {
+            fileNotDownloadedMessage
+          } else {
+            GitHubFormatters.errorMessageSpanish(e)
+          }
         }
       } finally {
         isFileLoading = false
@@ -1216,6 +1227,20 @@ fun RepoDetailScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                               )
                             }
+                            if (!isDir && !isOnline) {
+                              val downloaded = remember(item.path, cachedFilesRevision) {
+                                snapshotCache.hasFileContent(owner, repoName, selectedBranch, item.path)
+                              }
+                              if (!downloaded) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Icon(
+                                  imageVector = Icons.Outlined.CloudOff,
+                                  contentDescription = stringResource(R.string.file_not_downloaded_short),
+                                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                  modifier = Modifier.size(16.dp)
+                                )
+                              }
+                            }
                           }
                           HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         }
@@ -1489,7 +1514,10 @@ fun RepoDetailScreen(
       onFileCommitted = { newContent, newSha ->
         viewingFileContent = newContent
         viewingFileSha = newSha
-        scope.launch { snapshotCache.saveFileContent(owner, repoName, selectedBranch, file, newSha, newContent) }
+        scope.launch {
+          snapshotCache.saveFileContent(owner, repoName, selectedBranch, file, newSha, newContent)
+          cachedFilesRevision++
+        }
         if (file.substringAfterLast('/').equals("README.md", ignoreCase = true)) {
           readmeText = newContent
           isReadmeOfflineCopy = false
