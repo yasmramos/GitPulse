@@ -47,6 +47,23 @@ class BookmarksOfflineRepository(context: Context) {
     null
   }
 
+  private fun metaFile(owner: String, repo: String): File =
+    File(dir, "${treeFile(owner, repo).name.removeSuffix(".json")}.meta")
+
+  /** When the user (or the automatic refresh) last downloaded this repo for offline use. */
+  fun lastSyncedAt(owner: String, repo: String): Long? = try {
+    val file = metaFile(owner, repo)
+    if (file.exists()) file.readText(Charsets.UTF_8).trim().toLongOrNull() else null
+  } catch (_: Exception) {
+    null
+  }
+
+  private fun saveLastSyncedAt(owner: String, repo: String) {
+    try {
+      metaFile(owner, repo).writeText(System.currentTimeMillis().toString(), Charsets.UTF_8)
+    } catch (_: Exception) { }
+  }
+
   private fun treeKey(owner: String, repo: String, branch: String) =
     "tree:${owner.lowercase()}/${repo.lowercase()}:${branch.lowercase()}"
 
@@ -134,6 +151,7 @@ class BookmarksOfflineRepository(context: Context) {
           snapshot = CachedRepoSnapshot(repo = repoInfo, branches = branches, readme = readme)
         )
       }
+      if (syncedAny) saveLastSyncedAt(owner, repo)
       syncedAny
     }
 

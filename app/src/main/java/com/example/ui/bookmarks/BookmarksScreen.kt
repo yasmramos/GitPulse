@@ -1,5 +1,6 @@
 package com.example.ui.bookmarks
 
+import android.text.format.Formatter
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +33,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,11 +48,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.local.AppSnapshotCache
 import com.example.data.local.BookmarkEntity
 import com.example.data.local.BookmarksOfflineRepository
+import com.example.data.local.GitHubCacheManager
 import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubUser
 import com.example.data.remote.GitHubApiService
+import com.example.data.util.SyncAge
+import com.example.data.util.SyncAgeFormatter
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.RepoItemCard
 import com.example.ui.theme.GithubGreenLight
@@ -70,6 +76,52 @@ fun BookmarksScreen(
   val scope = rememberCoroutineScope()
   var isSyncingOffline by remember { mutableStateOf(false) }
   var syncRevision by remember { mutableIntStateOf(0) }
+  var diskUsage by remember { mutableStateOf<Long?>(null) }
+  val syncDoneTemplate = stringResource(R.string.saved_sync_all_done)
+  val snapshotCache = remember(context) { AppSnapshotCache.getInstance(context) }
+
+  fun syncAll() {
+    val api = apiService ?: return
+    isSyncingOffline = true
+    scope.launch {
+      var synced = 0
+      bookmarks.forEach { bm ->
+        if (offlineRepo.syncRepo(api, bm.ownerLogin, bm.name)) synced++
+      }
+      diskUsage = snapshotCache.stats().second
+      syncRevision++
+      isSyncingOffline = false
+      Toast.makeText(
+        context,
+        String.format(syncDoneTemplate, synced, bookmarks.size),
+        Toast.LENGTH_SHORT
+      ).show()
+    }
+  }
+
+  LaunchedEffect(syncRevision) {
+    diskUsage = snapshotCache.stats().second
+  }
+
+  // A saved copy that is months old is worse than no copy: refresh the stale ones once, when the
+  // user opens this screen with network. Never-synced bookmarks stay manual so we do not download
+  // every saved repo behind the user's back.
+  LaunchedEffect(bookmarks.size, apiService) {
+    val api = apiService ?: return@LaunchedEffect
+    if (!GitHubCacheManager.isNetworkConnected(context)) return@LaunchedEffect
+    val now = System.currentTimeMillis()
+    val stale = bookmarks.filter { bm ->
+      val syncedAt = offlineRepo.lastSyncedAt(bm.ownerLogin, bm.name) ?: return@filter false
+      now - syncedAt > STALE_SYNC_MS
+    }
+    if (stale.isEmpty()) return@LaunchedEffect
+    var refreshed = 0
+    stale.forEach { if (offlineRepo.syncRepo(api, it.ownerLogin, it.name)) refreshed++ }
+    if (refreshed > 0) {
+      diskUsage = snapshotCache.stats().second
+      syncRevision++
+    }
+  }
 
   var filterText by remember { mutableStateOf("") }
   val filtered by remember(bookmarks, filterText) {
@@ -91,8 +143,10 @@ fun BookmarksScreen(
         Column {
           Text(stringResource(R.string.saved_title))
           if (bookmarks.isNotEmpty()) {
+            val size = diskUsage?.takeIf { it > 0L }
+              ?.let { stringResource(R.string.saved_size_suffix, Formatter.formatShortFileSize(context, it)) }
             Text(
-              text = "${bookmarks.size} repositorio(s)",
+              text = if (size == null) "${bookmarks.size} repositorio(s)" else "${bookmarks.size} repositorio(s) $size",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -110,24 +164,7 @@ fun BookmarksScreen(
         if (bookmarks.isNotEmpty() && apiService != null) {
           OutlinedButton(
             enabled = !isSyncingOffline,
-            onClick = {
-              isSyncingOffline = true
-              scope.launch {
-                var synced = 0
-                bookmarks.forEach { bm ->
-                  if (offlineRepo.syncRepo(apiService, bm.ownerLogin, bm.name)) {
-                    synced++
-                  }
-                }
-                syncRevision++
-                isSyncingOffline = false
-                Toast.makeText(
-                  context,
-                  "$synced de ${bookmarks.size} guardados para lectura offline",
-                  Toast.LENGTH_SHORT
-                ).show()
-              }
-            },
+            onClick = { syncAll() },
             modifier = Modifier
               .padding(end = 8.dp)
               .testTag("sync_bookmarks_offline_btn")
@@ -236,6 +273,10 @@ fun BookmarksScreen(
                 onBookmarkClick = { onToggleBookmark(repo) }
               )
               if (synced) {
+                val syncedAt = remember(bookmark.id, syncRevision) {
+                  offlineRepo.lastSyncedAt(bookmark.ownerLogin, bookmark.name)
+                }
+                val age = SyncAgeFormatter.of(syncedAt)
                 Row(
                   modifier = Modifier
                     .padding(horizontal = 24.dp)
@@ -250,7 +291,12 @@ fun BookmarksScreen(
                     modifier = Modifier.size(14.dp)
                   )
                   Text(
-                    text = "README y archivos raíz disponibles sin conexión",
+                    text = when (age.age) {
+                      SyncAge.TODAY -> stringResource(R.string.sync_age_today)
+                      SyncAge.YESTERDAY -> stringResource(R.string.sync_age_yesterday)
+                      SyncAge.DAYS -> stringResource(R.string.sync_age_days, age.days)
+                      SyncAge.NEVER -> stringResource(R.string.sync_never)
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = GithubGreenLight
                   )
@@ -263,3 +309,5 @@ fun BookmarksScreen(
     }
   }
 }
+
+private const val STALE_SYNC_MS = 3L * 24L * 60L * 60L * 1000L

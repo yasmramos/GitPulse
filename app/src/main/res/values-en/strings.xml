@@ -149,6 +149,13 @@
     <string name="file_blame">Blame</string>
     <string name="offline_banner">Offline · showing saved copies</string>
     <string name="sync_offline">Sync offline</string>
+    <string name="sync_age_today">Synced today</string>
+    <string name="sync_age_yesterday">Synced yesterday</string>
+    <string name="sync_age_days">Synced %1$d days ago</string>
+    <string name="sync_never">Not synced</string>
+    <string name="saved_size_suffix">· %1$s on disk</string>
+    <string name="saved_sync_all_done">%1$d of %2$d saved for offline reading</string>
+    <string name="saved_auto_refresh">Refreshing %1$d stale saved repo(s)…</string>
     <string name="export_backup">Export JSON</string>
     <string name="import_backup">Import JSON</string>
     <string name="org_members">Public members</string>
