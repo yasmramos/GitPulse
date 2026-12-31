@@ -122,6 +122,23 @@ class BookmarksOfflineRepository(context: Context) {
           val tree = apiService.getTree(owner, repo, defaultBranch.ifBlank { "HEAD" })
           if (tree.tree.isNotEmpty()) saveTree(owner, repo, defaultBranch, tree.tree)
         } catch (_: Exception) { }
+        // The detail tabs only filled their cache when the user opened them, so a repo saved
+        // offline showed errors there. One page per tab is enough to read them with no network.
+        try {
+          snapshotCache.saveCommits(
+            owner, repo, defaultBranch,
+            apiService.getCommits(owner, repo, sha = defaultBranch.ifBlank { null })
+          )
+        } catch (_: Exception) { }
+        try {
+          snapshotCache.saveIssues(owner, repo, "open", apiService.getIssues(owner, repo, state = "open", perPage = 50))
+        } catch (_: Exception) { }
+        try {
+          snapshotCache.saveWorkflowRuns(owner, repo, apiService.getWorkflowRuns(owner, repo).workflowRuns)
+        } catch (_: Exception) { }
+        try {
+          snapshotCache.saveReleases(owner, repo, apiService.getReleases(owner, repo))
+        } catch (_: Exception) { }
       }
 
       // The full snapshot is what lets RepoDetailScreen open the repo with no network: without
