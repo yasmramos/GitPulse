@@ -109,6 +109,30 @@ class AppSnapshotCache private constructor(
 
   private fun isPinnedKey(key: String): Boolean = key in pinnedKeys()
 
+  /**
+   * `dir:owner/repo:branch:path`, `file:owner/repo:...` and `tree:owner/repo:branch` all start
+   * with their repository slug, so pinning a repo protects every entry of that repo instead of
+   * only the `repo:` snapshot. Without this the file tree of a saved repository was pruned or
+   * expired after a week and the repo stopped opening offline.
+   */
+  private fun repoSlugOf(key: String): String? {
+    val kindEnd = key.indexOf(':')
+    if (kindEnd <= 0) return null
+    val rest = key.substring(kindEnd + 1)
+    val slugEnd = rest.indexOf(':')
+    return (if (slugEnd < 0) rest else rest.substring(0, slugEnd)).lowercase()
+  }
+
+  private fun isRepoPinned(key: String): Boolean {
+    val slug = repoSlugOf(key) ?: return false
+    return "repo:$slug" in pinnedKeys()
+  }
+
+  private fun addPinnedKey(key: String) {
+    val keys = pinnedKeys().toMutableSet()
+    if (keys.add(key)) writePinnedKeys(keys)
+  }
+
   suspend fun setPinned(key: String, pinned: Boolean) = withContext(ioDispatcher) {
     val keys = pinnedKeys().toMutableSet()
     val changed = if (pinned) keys.add(key) else keys.remove(key)
@@ -119,7 +143,11 @@ class AppSnapshotCache private constructor(
 
   suspend fun pinRepo(owner: String, repo: String) = setPinned(repoKey(owner, repo), true)
 
-  suspend fun unpinRepo(owner: String, repo: String) = setPinned(repoKey(owner, repo), false)
+  suspend fun unpinRepo(owner: String, repo: String) = withContext(ioDispatcher) {
+    val slug = "${owner.lowercase()}/${repo.lowercase()}"
+    val keys = pinnedKeys().filterNot { repoSlugOf(it) == slug }.toSet()
+    writePinnedKeys(keys)
+  }
 
   private fun repoKey(owner: String, repo: String) = "repo:${owner.lowercase()}/${repo.lowercase()}"
 
@@ -256,6 +284,7 @@ class AppSnapshotCache private constructor(
     val file = keyFile(key)
     val envelope = CachedEnvelope(savedAtMs = now, payloadJson = payloadJson)
     file.writeText(envelopeAdapter.toJson(envelope), Charsets.UTF_8)
+    if (isRepoPinned(key)) addPinnedKey(key)
     pruneIfNeeded()
   }
 

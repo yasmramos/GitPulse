@@ -104,7 +104,7 @@ object GitHubFormatters {
 
   fun errorMessageSpanish(throwable: Throwable): String = when (throwable) {
     is OfflineCacheMissException ->
-      "Sin conexión y esta pantalla no tiene copia guardada. Conéctate una vez para poder verla sin red."
+      "Sin conexión y esta parte no tiene copia guardada. Ábrelo desde Guardados y pulsa «Sincronizar offline» con red para verlo después sin conexión."
     is HttpException -> httpErrorMessage(throwable)
     is UnknownHostException -> "Sin conexión a internet. Comprueba tu red e inténtalo de nuevo."
     is SocketTimeoutException -> "Tiempo de espera agotado al conectar con GitHub."
