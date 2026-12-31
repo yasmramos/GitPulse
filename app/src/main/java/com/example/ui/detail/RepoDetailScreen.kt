@@ -103,6 +103,7 @@ import com.example.data.local.BookmarksOfflineRepository
 import com.example.data.local.CachedRepoSnapshot
 import com.example.data.local.ReadmeCache
 import com.example.data.local.SettingsRepository
+import com.example.data.local.SnapshotListLoader
 import com.example.data.model.GitHubBranch
 import com.example.data.model.GitHubCodeSearchItem
 import com.example.data.model.GitHubCommitItem
@@ -534,21 +535,26 @@ fun RepoDetailScreen(
     commitsError = null
     scope.launch {
       val cached = if (!forceRefresh) snapshotCache.loadCommits(owner, repoName, branch) else null
-      if (cached != null) {
-        commits = cached.value
-        isCommitsLoading = false
-        if (cached.isFresh) return@launch
-      } else {
-        isCommitsLoading = true
-      }
-      try {
-        val fresh = apiService.getCommits(owner, repoName, sha = branch)
-        commits = fresh
-        snapshotCache.saveCommits(owner, repoName, branch, fresh)
-      } catch (e: Exception) {
-        if (cached == null) commitsError = GitHubFormatters.errorMessageSpanish(e)
-      } finally {
-        isCommitsLoading = false
+      SnapshotListLoader.load(
+        cached = cached,
+        fetch = { apiService.getCommits(owner, repoName, sha = branch) },
+        save = { snapshotCache.saveCommits(owner, repoName, branch, it) }
+      ).collect { event ->
+        when (event) {
+          SnapshotListLoader.Event.Loading -> isCommitsLoading = true
+          is SnapshotListLoader.Event.Cached -> {
+            commits = event.items
+            isCommitsLoading = false
+          }
+          is SnapshotListLoader.Event.Fresh -> {
+            commits = event.items
+            isCommitsLoading = false
+          }
+          is SnapshotListLoader.Event.Failed -> {
+            commitsError = event.message
+            isCommitsLoading = false
+          }
+        }
       }
     }
   }
@@ -557,30 +563,35 @@ fun RepoDetailScreen(
     issuesError = null
     scope.launch {
       val cached = if (!forceRefresh) snapshotCache.loadIssues(owner, repoName, state) else null
-      if (cached != null) {
-        issues = cached.value
-        issueState = state
-        isIssuesLoading = false
-        if (cached.isFresh) return@launch
-      } else {
-        isIssuesLoading = true
-      }
-      try {
-        val fresh = apiService.getIssues(owner, repoName, state = state, perPage = 50)
-        issues = fresh
-        issueState = state
-        issuePage = 1
-        hasMoreIssues = fresh.size >= 50
-        snapshotCache.saveIssues(owner, repoName, state, fresh)
-        if (repoLabels.isEmpty()) {
-          try {
-            repoLabels = apiService.getRepoLabels(owner, repoName)
-          } catch (_: Exception) { }
+      SnapshotListLoader.load(
+        cached = cached,
+        fetch = { apiService.getIssues(owner, repoName, state = state, perPage = 50) },
+        save = { snapshotCache.saveIssues(owner, repoName, state, it) }
+      ).collect { event ->
+        when (event) {
+          SnapshotListLoader.Event.Loading -> isIssuesLoading = true
+          is SnapshotListLoader.Event.Cached -> {
+            issues = event.items
+            issueState = state
+            isIssuesLoading = false
+          }
+          is SnapshotListLoader.Event.Fresh -> {
+            issues = event.items
+            issueState = state
+            issuePage = 1
+            hasMoreIssues = event.items.size >= 50
+            isIssuesLoading = false
+            if (repoLabels.isEmpty()) {
+              try {
+                repoLabels = apiService.getRepoLabels(owner, repoName)
+              } catch (_: Exception) { }
+            }
+          }
+          is SnapshotListLoader.Event.Failed -> {
+            issuesError = event.message
+            isIssuesLoading = false
+          }
         }
-      } catch (e: Exception) {
-        if (cached == null) issuesError = GitHubFormatters.errorMessageSpanish(e)
-      } finally {
-        isIssuesLoading = false
       }
     }
   }
@@ -613,21 +624,26 @@ fun RepoDetailScreen(
     actionsError = null
     scope.launch {
       val cached = if (!forceRefresh) snapshotCache.loadWorkflowRuns(owner, repoName) else null
-      if (cached != null) {
-        workflowRuns = cached.value
-        isActionsLoading = false
-        if (cached.isFresh) return@launch
-      } else {
-        isActionsLoading = true
-      }
-      try {
-        val fresh = apiService.getWorkflowRuns(owner, repoName).workflowRuns
-        workflowRuns = fresh
-        snapshotCache.saveWorkflowRuns(owner, repoName, fresh)
-      } catch (e: Exception) {
-        if (cached == null) actionsError = GitHubFormatters.errorMessageSpanish(e)
-      } finally {
-        isActionsLoading = false
+      SnapshotListLoader.load(
+        cached = cached,
+        fetch = { apiService.getWorkflowRuns(owner, repoName).workflowRuns },
+        save = { snapshotCache.saveWorkflowRuns(owner, repoName, it) }
+      ).collect { event ->
+        when (event) {
+          SnapshotListLoader.Event.Loading -> isActionsLoading = true
+          is SnapshotListLoader.Event.Cached -> {
+            workflowRuns = event.items
+            isActionsLoading = false
+          }
+          is SnapshotListLoader.Event.Fresh -> {
+            workflowRuns = event.items
+            isActionsLoading = false
+          }
+          is SnapshotListLoader.Event.Failed -> {
+            actionsError = event.message
+            isActionsLoading = false
+          }
+        }
       }
     }
   }
@@ -636,21 +652,26 @@ fun RepoDetailScreen(
     releasesError = null
     scope.launch {
       val cached = if (!forceRefresh) snapshotCache.loadReleases(owner, repoName) else null
-      if (cached != null) {
-        releases = cached.value
-        isReleasesLoading = false
-        if (cached.isFresh) return@launch
-      } else {
-        isReleasesLoading = true
-      }
-      try {
-        val fresh = apiService.getReleases(owner, repoName)
-        releases = fresh
-        snapshotCache.saveReleases(owner, repoName, fresh)
-      } catch (e: Exception) {
-        if (cached == null) releasesError = GitHubFormatters.errorMessageSpanish(e)
-      } finally {
-        isReleasesLoading = false
+      SnapshotListLoader.load(
+        cached = cached,
+        fetch = { apiService.getReleases(owner, repoName) },
+        save = { snapshotCache.saveReleases(owner, repoName, it) }
+      ).collect { event ->
+        when (event) {
+          SnapshotListLoader.Event.Loading -> isReleasesLoading = true
+          is SnapshotListLoader.Event.Cached -> {
+            releases = event.items
+            isReleasesLoading = false
+          }
+          is SnapshotListLoader.Event.Fresh -> {
+            releases = event.items
+            isReleasesLoading = false
+          }
+          is SnapshotListLoader.Event.Failed -> {
+            releasesError = event.message
+            isReleasesLoading = false
+          }
+        }
       }
     }
   }
