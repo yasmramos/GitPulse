@@ -148,6 +148,13 @@
     <string name="copy_permalink">Copiar enlace</string>
     <string name="file_blame">Autoría (Blame)</string>
     <string name="sync_offline">Sincronizar offline</string>
+    <string name="sync_age_today">Sincronizado hoy</string>
+    <string name="sync_age_yesterday">Sincronizado ayer</string>
+    <string name="sync_age_days">Sincronizado hace %1$d días</string>
+    <string name="sync_never">Sin sincronizar</string>
+    <string name="saved_size_suffix">· %1$s en disco</string>
+    <string name="saved_sync_all_done">%1$d de %2$d guardados para lectura offline</string>
+    <string name="saved_auto_refresh">Actualizando %1$d guardado(s) antiguo(s)…</string>
     <string name="offline_banner">Sin conexión · mostrando copias guardadas</string>
     <string name="export_backup">Exportar JSON</string>
     <string name="import_backup">Importar JSON</string>
