@@ -156,6 +156,8 @@
     <string name="saved_size_suffix">· %1$s on disk</string>
     <string name="saved_sync_all_done">%1$d of %2$d saved for offline reading</string>
     <string name="saved_auto_refresh">Refreshing %1$d stale saved repo(s)…</string>
+    <string name="file_not_downloaded">This file was not downloaded during the sync. Open it with a connection and it will be available offline.</string>
+    <string name="file_not_downloaded_short">Not downloaded</string>
     <string name="export_backup">Export JSON</string>
     <string name="import_backup">Import JSON</string>
     <string name="org_members">Public members</string>
