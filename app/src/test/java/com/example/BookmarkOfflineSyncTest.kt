@@ -7,7 +7,13 @@ import com.example.data.local.AppSnapshotCache
 import com.example.data.local.BookmarksOfflineRepository
 import com.example.data.local.ReadmeCache
 import com.example.data.model.GitHubBranch
+import com.example.data.model.GitHubCommitDetail
+import com.example.data.model.GitHubCommitItem
 import com.example.data.model.GitHubContentItem
+import com.example.data.model.GitHubIssue
+import com.example.data.model.GitHubRelease
+import com.example.data.model.GitHubWorkflowRun
+import com.example.data.model.GitHubWorkflowRunsResponse
 import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubTree
 import com.example.data.model.GitHubTreeEntry
@@ -52,6 +58,41 @@ class BookmarkOfflineSyncTest {
           content = Base64.encodeToString("# Demo\n\nHola".toByteArray(), Base64.NO_WRAP)
         )
         "getRootContents" -> listOf(GitHubContentItem(name = "src", path = "src", type = "dir"))
+        "getCommits" -> listOf(
+          GitHubCommitItem(
+            sha = "abc1234",
+            htmlUrl = "https://github.com/octo/demo/commit/abc1234",
+            commit = GitHubCommitDetail(message = "Primer commit")
+          )
+        )
+        "getIssues" -> listOf(
+          GitHubIssue(
+            id = 1L,
+            number = 1,
+            title = "Algo se rompe",
+            state = "open",
+            htmlUrl = "https://github.com/octo/demo/issues/1"
+          )
+        )
+        "getWorkflowRuns" -> GitHubWorkflowRunsResponse(
+          totalCount = 1,
+          workflowRuns = listOf(
+            GitHubWorkflowRun(
+              id = 9L,
+              status = "completed",
+              conclusion = "success",
+              name = "CI",
+              htmlUrl = "https://github.com/octo/demo/actions/runs/9"
+            )
+          )
+        )
+        "getReleases" -> listOf(
+          GitHubRelease(
+            id = 3L,
+            tagName = "v1.0.0",
+            htmlUrl = "https://github.com/octo/demo/releases/tag/v1.0.0"
+          )
+        )
         "getTree" -> GitHubTree(
           sha = "t",
           tree = listOf(
@@ -112,6 +153,23 @@ class BookmarkOfflineSyncTest {
     val deep = offline.contentsFromTree("octo", "demo", "main", "src/ui")
     assertEquals(listOf("Screen.kt"), deep!!.map { it.name })
     assertEquals("src/ui/Screen.kt", deep.single().path)
+  }
+
+  @Test
+  fun `syncing a bookmark fills every detail tab so they open without network`() = runBlocking {
+    val offline = BookmarksOfflineRepository(context)
+    val cache = AppSnapshotCache.getInstance(context)
+
+    assertTrue(offline.syncRepo(fakeApi(), "octo", "demo"))
+
+    assertEquals(listOf("Primer commit"), cache.loadCommits("octo", "demo", "main")!!.value.map { it.commit.message })
+    assertEquals(listOf(1), cache.loadIssues("octo", "demo", "open")!!.value.map { it.number })
+    assertEquals(listOf("CI"), cache.loadWorkflowRuns("octo", "demo")!!.value.map { it.name })
+    assertEquals(listOf("v1.0.0"), cache.loadReleases("octo", "demo")!!.value.map { it.tagName })
+
+    // They belong to the pinned repo, so pruning and staleness do not drop them.
+    assertTrue(cache.isPinned(cache.commitsKey("octo", "demo", "main")))
+    assertTrue(cache.isPinned(cache.issuesKey("octo", "demo", "open")))
   }
 
   @Test

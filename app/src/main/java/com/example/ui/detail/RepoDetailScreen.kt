@@ -527,9 +527,8 @@ fun RepoDetailScreen(
 
   fun loadCommits(branch: String = selectedBranch, forceRefresh: Boolean = false) {
     commitsError = null
-    val cacheKey = "commits:${owner.lowercase()}/${repoName.lowercase()}:$branch"
     scope.launch {
-      val cached = if (!forceRefresh) snapshotCache.loadList(cacheKey, GitHubCommitItem::class.java) else null
+      val cached = if (!forceRefresh) snapshotCache.loadCommits(owner, repoName, branch) else null
       if (cached != null) {
         commits = cached.value
         isCommitsLoading = false
@@ -540,7 +539,7 @@ fun RepoDetailScreen(
       try {
         val fresh = apiService.getCommits(owner, repoName, sha = branch)
         commits = fresh
-        snapshotCache.saveList(cacheKey, fresh, GitHubCommitItem::class.java)
+        snapshotCache.saveCommits(owner, repoName, branch, fresh)
       } catch (e: Exception) {
         if (cached == null) commitsError = GitHubFormatters.errorMessageSpanish(e)
       } finally {
@@ -551,9 +550,8 @@ fun RepoDetailScreen(
 
   fun loadIssues(state: String, forceRefresh: Boolean = false) {
     issuesError = null
-    val cacheKey = "issues:${owner.lowercase()}/${repoName.lowercase()}:$state"
     scope.launch {
-      val cached = if (!forceRefresh) snapshotCache.loadList(cacheKey, GitHubIssue::class.java) else null
+      val cached = if (!forceRefresh) snapshotCache.loadIssues(owner, repoName, state) else null
       if (cached != null) {
         issues = cached.value
         issueState = state
@@ -568,7 +566,7 @@ fun RepoDetailScreen(
         issueState = state
         issuePage = 1
         hasMoreIssues = fresh.size >= 50
-        snapshotCache.saveList(cacheKey, fresh, GitHubIssue::class.java)
+        snapshotCache.saveIssues(owner, repoName, state, fresh)
         if (repoLabels.isEmpty()) {
           try {
             repoLabels = apiService.getRepoLabels(owner, repoName)
@@ -596,11 +594,7 @@ fun RepoDetailScreen(
           issues = issues + more.filterNot { it.id in known }
           issuePage = nextPage
           hasMoreIssues = more.size >= 50
-          snapshotCache.saveList(
-            "issues:${owner.lowercase()}/${repoName.lowercase()}:$issueState",
-            issues,
-            GitHubIssue::class.java
-          )
+          snapshotCache.saveIssues(owner, repoName, issueState, issues)
         }
       } catch (e: Exception) {
         Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
@@ -612,9 +606,8 @@ fun RepoDetailScreen(
 
   fun loadWorkflowRuns(forceRefresh: Boolean = false) {
     actionsError = null
-    val cacheKey = "workflows:${owner.lowercase()}/${repoName.lowercase()}"
     scope.launch {
-      val cached = if (!forceRefresh) snapshotCache.loadList(cacheKey, GitHubWorkflowRun::class.java) else null
+      val cached = if (!forceRefresh) snapshotCache.loadWorkflowRuns(owner, repoName) else null
       if (cached != null) {
         workflowRuns = cached.value
         isActionsLoading = false
@@ -625,7 +618,7 @@ fun RepoDetailScreen(
       try {
         val fresh = apiService.getWorkflowRuns(owner, repoName).workflowRuns
         workflowRuns = fresh
-        snapshotCache.saveList(cacheKey, fresh, GitHubWorkflowRun::class.java)
+        snapshotCache.saveWorkflowRuns(owner, repoName, fresh)
       } catch (e: Exception) {
         if (cached == null) actionsError = GitHubFormatters.errorMessageSpanish(e)
       } finally {
@@ -636,9 +629,8 @@ fun RepoDetailScreen(
 
   fun loadReleases(forceRefresh: Boolean = false) {
     releasesError = null
-    val cacheKey = "releases:${owner.lowercase()}/${repoName.lowercase()}"
     scope.launch {
-      val cached = if (!forceRefresh) snapshotCache.loadList(cacheKey, GitHubRelease::class.java) else null
+      val cached = if (!forceRefresh) snapshotCache.loadReleases(owner, repoName) else null
       if (cached != null) {
         releases = cached.value
         isReleasesLoading = false
@@ -649,7 +641,7 @@ fun RepoDetailScreen(
       try {
         val fresh = apiService.getReleases(owner, repoName)
         releases = fresh
-        snapshotCache.saveList(cacheKey, fresh, GitHubRelease::class.java)
+        snapshotCache.saveReleases(owner, repoName, fresh)
       } catch (e: Exception) {
         if (cached == null) releasesError = GitHubFormatters.errorMessageSpanish(e)
       } finally {

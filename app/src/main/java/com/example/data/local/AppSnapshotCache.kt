@@ -5,11 +5,15 @@ import android.util.LruCache
 import androidx.annotation.VisibleForTesting
 import com.example.data.model.ContributionCalendar
 import com.example.data.model.GitHubBranch
+import com.example.data.model.GitHubCommitItem
 import com.example.data.model.GitHubContentItem
+import com.example.data.model.GitHubIssue
 import com.example.data.model.GitHubOrg
 import com.example.data.model.GitHubProjectV2
+import com.example.data.model.GitHubRelease
 import com.example.data.model.GitHubRepo
 import com.example.data.model.GitHubUser
+import com.example.data.model.GitHubWorkflowRun
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
@@ -249,6 +253,46 @@ class AppSnapshotCache private constructor(
       elementClass = GitHubContentItem::class.java,
       freshTtlMs = freshTtlMs
     )
+
+  private fun repoScope(owner: String, repo: String) = "${owner.lowercase()}/${repo.lowercase()}"
+
+  fun commitsKey(owner: String, repo: String, branch: String) =
+    "commits:${repoScope(owner, repo)}:$branch"
+
+  fun issuesKey(owner: String, repo: String, state: String) =
+    "issues:${repoScope(owner, repo)}:$state"
+
+  fun workflowsKey(owner: String, repo: String) = "workflows:${repoScope(owner, repo)}"
+
+  fun releasesKey(owner: String, repo: String) = "releases:${repoScope(owner, repo)}"
+
+  suspend fun saveCommits(
+    owner: String,
+    repo: String,
+    branch: String,
+    items: List<GitHubCommitItem>
+  ) = saveList(commitsKey(owner, repo, branch), items, GitHubCommitItem::class.java)
+
+  suspend fun loadCommits(owner: String, repo: String, branch: String) =
+    loadList(commitsKey(owner, repo, branch), GitHubCommitItem::class.java)
+
+  suspend fun saveIssues(owner: String, repo: String, state: String, items: List<GitHubIssue>) =
+    saveList(issuesKey(owner, repo, state), items, GitHubIssue::class.java)
+
+  suspend fun loadIssues(owner: String, repo: String, state: String) =
+    loadList(issuesKey(owner, repo, state), GitHubIssue::class.java)
+
+  suspend fun saveWorkflowRuns(owner: String, repo: String, runs: List<GitHubWorkflowRun>) =
+    saveList(workflowsKey(owner, repo), runs, GitHubWorkflowRun::class.java)
+
+  suspend fun loadWorkflowRuns(owner: String, repo: String) =
+    loadList(workflowsKey(owner, repo), GitHubWorkflowRun::class.java)
+
+  suspend fun saveReleases(owner: String, repo: String, releases: List<GitHubRelease>) =
+    saveList(releasesKey(owner, repo), releases, GitHubRelease::class.java)
+
+  suspend fun loadReleases(owner: String, repo: String) =
+    loadList(releasesKey(owner, repo), GitHubRelease::class.java)
 
   suspend fun saveFileContent(
     owner: String,
