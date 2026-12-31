@@ -103,6 +103,8 @@ fun InboxScreen(
   onOpenSettings: () -> Unit
 ) {
   val context = LocalContext.current
+  val mutedToast = stringResource(R.string.inbox_muted_toast)
+  val muteFailedTemplate = stringResource(R.string.inbox_mute_failed)
   val token by settingsRepository.token.collectAsStateWithLifecycle()
   val recentRepos by settingsRepository.recentRepos.collectAsStateWithLifecycle()
   val hasToken = token.isNotBlank()
@@ -405,8 +407,8 @@ fun InboxScreen(
           if (trendingRepos.isEmpty()) {
             EmptyStateView(
               icon = Icons.Default.Whatshot,
-              title = "Sin tendencias ahora",
-              subtitle = "Desliza hacia abajo para actualizar.",
+              title = stringResource(R.string.inbox_trending_empty_title),
+              subtitle = stringResource(R.string.inbox_trending_empty_subtitle),
               modifier = Modifier.align(Alignment.Center)
             )
           } else {
@@ -416,7 +418,7 @@ fun InboxScreen(
             ) {
               item {
                 Text(
-                  text = "Repositorios destacados de los últimos 7 días",
+                  text = stringResource(R.string.inbox_trending_subtitle),
                   style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                   modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
@@ -437,8 +439,8 @@ fun InboxScreen(
           if (myRepos.isEmpty()) {
             EmptyStateView(
               icon = Icons.Default.Notifications,
-              title = "Sin repositorios",
-              subtitle = "No encontramos repositorios vinculados a tu cuenta.",
+              title = stringResource(R.string.inbox_my_repos_empty_title),
+              subtitle = stringResource(R.string.inbox_my_repos_empty_subtitle),
               modifier = Modifier.align(Alignment.Center)
             )
           } else {
@@ -473,18 +475,18 @@ fun InboxScreen(
                 FilterChip(
                   selected = !showAllNotifications,
                   onClick = { showAllNotifications = false },
-                  label = { Text("No leídas") }
+                  label = { Text(stringResource(R.string.inbox_filter_unread)) }
                 )
                 FilterChip(
                   selected = showAllNotifications,
                   onClick = { showAllNotifications = true },
-                  label = { Text("Todas") }
+                  label = { Text(stringResource(R.string.inbox_filter_all)) }
                 )
                 listOf(
-                  "all" to "Todos motivos",
-                  "mention" to "Menciones",
-                  "review_requested" to "Revisión",
-                  "assign" to "Asignadas"
+                  "all" to stringResource(R.string.inbox_reason_all),
+                  "mention" to stringResource(R.string.inbox_reason_mention),
+                  "review_requested" to stringResource(R.string.inbox_reason_review),
+                  "assign" to stringResource(R.string.inbox_reason_assign)
                 ).forEach { (key, label) ->
                   FilterChip(
                     selected = reasonFilter == key,
@@ -505,8 +507,12 @@ fun InboxScreen(
               item {
                 EmptyStateView(
                   icon = Icons.Outlined.NotificationsNone,
-                  title = "Todo al día",
-                  subtitle = "No tienes notificaciones ${if (showAllNotifications) "" else "sin leer "}para este filtro."
+                  title = stringResource(R.string.inbox_caught_up_title),
+                  subtitle = if (showAllNotifications) {
+                    stringResource(R.string.inbox_caught_up_all)
+                  } else {
+                    stringResource(R.string.inbox_caught_up_unread)
+                  }
                 )
               }
             } else {
@@ -552,9 +558,9 @@ fun InboxScreen(
                             notifications,
                             GitHubNotification::class.java
                           )
-                          Toast.makeText(context, "Hilo silenciado", Toast.LENGTH_SHORT).show()
+                          Toast.makeText(context, mutedToast, Toast.LENGTH_SHORT).show()
                         } else {
-                          Toast.makeText(context, "No se pudo silenciar (${resp.code()})", Toast.LENGTH_SHORT).show()
+                          Toast.makeText(context, String.format(muteFailedTemplate, resp.code()), Toast.LENGTH_SHORT).show()
                         }
                       } catch (e: Exception) {
                         Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
@@ -574,7 +580,7 @@ fun InboxScreen(
                       if (isLoadingMoreNotifications) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                       } else {
-                        Text("Cargar más")
+                        Text(stringResource(R.string.inbox_load_more))
                       }
                     }
                   }
@@ -586,7 +592,7 @@ fun InboxScreen(
               item {
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                  text = "Actividad reciente",
+                  text = stringResource(R.string.inbox_recent_activity),
                   style = MaterialTheme.typography.titleSmall,
                   fontWeight = FontWeight.Bold,
                   modifier = Modifier.padding(vertical = 4.dp)
@@ -683,7 +689,7 @@ private fun NotificationCard(
         IconButton(onClick = onMarkRead) {
           Icon(
             Icons.Default.Check,
-            contentDescription = "Marcar como leída",
+            contentDescription = stringResource(R.string.inbox_mark_read),
             tint = MaterialTheme.colorScheme.primary
           )
         }
@@ -698,14 +704,14 @@ private fun EventCard(
   onOpenRepo: () -> Unit
 ) {
   val actionText = when (event.type) {
-    "WatchEvent" -> "dio estrella a"
-    "ForkEvent" -> "hizo fork de"
-    "PushEvent" -> "subió cambios a"
-    "PullRequestEvent" -> "abrió o actualizó PR en"
-    "IssuesEvent" -> "interactuó con issue en"
-    "CreateEvent" -> "creó rama/tag en"
-    "ReleaseEvent" -> "publicó release en"
-    else -> "actividad en"
+    "WatchEvent" -> stringResource(R.string.inbox_event_star)
+    "ForkEvent" -> stringResource(R.string.inbox_event_fork)
+    "PushEvent" -> stringResource(R.string.inbox_event_push)
+    "PullRequestEvent" -> stringResource(R.string.inbox_event_pr)
+    "IssuesEvent" -> stringResource(R.string.inbox_event_issue)
+    "CreateEvent" -> stringResource(R.string.inbox_event_create)
+    "ReleaseEvent" -> stringResource(R.string.inbox_event_release)
+    else -> stringResource(R.string.inbox_event_activity)
   }
 
   Surface(
@@ -779,13 +785,13 @@ private fun TokenRequiredCard(
       }
       Spacer(modifier = Modifier.height(14.dp))
       Text(
-        text = "Conecta tu token de GitHub",
+        text = stringResource(R.string.inbox_no_token_title),
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.Bold
       )
       Spacer(modifier = Modifier.height(6.dp))
       Text(
-        text = "Agrega tu PAT personal en Ajustes para leer tus notificaciones, ver tu feed de actividad, acceder a tus repos, dar estrellas y crear o comentar issues.",
+        text = stringResource(R.string.inbox_no_token_subtitle),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
       )
@@ -794,7 +800,7 @@ private fun TokenRequiredCard(
         onClick = onOpenSettings,
         modifier = Modifier.testTag("go_to_settings_btn")
       ) {
-        Text("Ir a Ajustes")
+        Text(stringResource(R.string.inbox_go_to_settings))
       }
     }
   }
