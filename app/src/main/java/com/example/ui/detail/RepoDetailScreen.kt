@@ -100,10 +100,11 @@ import com.example.data.ai.AiRepository
 import com.example.data.ai.AiUiState
 import com.example.data.local.AppSnapshotCache
 import com.example.data.local.BookmarksOfflineRepository
+import com.example.data.local.CachedFileContent
 import com.example.data.local.CachedRepoSnapshot
 import com.example.data.local.ReadmeCache
 import com.example.data.local.SettingsRepository
-import com.example.data.local.SnapshotListLoader
+import com.example.data.local.SnapshotLoader
 import com.example.data.model.GitHubBranch
 import com.example.data.model.GitHubCodeSearchItem
 import com.example.data.model.GitHubCommitItem
@@ -254,89 +255,98 @@ fun RepoDetailScreen(
   val snapshotCache = remember(context) { AppSnapshotCache.getInstance(context) }
   val scope = rememberCoroutineScope()
 
+  fun applyRepoSnapshot(snapshot: CachedRepoSnapshot, fromCache: Boolean) {
+    repo = snapshot.repo
+    selectedBranch = snapshot.repo.defaultBranch ?: "main"
+    if (!fromCache || snapshot.branches.isNotEmpty()) {
+      branches = snapshot.branches
+    }
+    val readme = snapshot.readme ?: readmeCache.load(owner, repoName)
+    if (!readme.isNullOrBlank()) {
+      readmeText = readme
+    }
+  }
+
+  /** Network half of the header: publishes the repo as soon as it arrives so the top of the
+   *  screen paints before the README, the star state and the branch list finish. */
+  suspend fun fetchRepoSnapshot(): CachedRepoSnapshot {
+    val loaded = apiService.getRepository(owner, repoName)
+    repo = loaded
+    selectedBranch = loaded.defaultBranch ?: "main"
+    isLoading = false
+    settingsRepository.addRecentRepo(loaded.fullName)
+
+    var resolvedReadme = readmeText
+    try {
+      val readme = apiService.getReadme(owner, repoName, ref = selectedBranch)
+      val decoded = GitHubFormatters.decodeBase64Content(readme.content)
+      readmeText = decoded.ifBlank { "El archivo README está vacío." }
+      if (decoded.isNotBlank()) {
+        resolvedReadme = decoded
+        readmeCache.save(owner, repoName, decoded)
+      }
+    } catch (_: Exception) {
+      val cached = readmeCache.load(owner, repoName)
+      if (cached != null) {
+        readmeText = cached
+        resolvedReadme = cached
+        isReadmeOfflineCopy = true
+      } else if (readmeText.isNullOrBlank()) {
+        readmeText = "Este repositorio no tiene README disponible."
+      }
+    }
+
+    if (hasToken) {
+      try {
+        isStarred = apiService.isRepoStarred(owner, repoName).isSuccessful
+      } catch (_: Exception) { }
+      try {
+        isWatching = apiService.getRepoSubscription(owner, repoName).subscribed
+      } catch (_: Exception) {
+        isWatching = false
+      }
+    }
+
+    try {
+      branches = apiService.getBranches(owner, repoName)
+    } catch (_: Exception) { }
+
+    return CachedRepoSnapshot(repo = loaded, branches = branches, readme = resolvedReadme)
+  }
+
   fun loadRepository(forceRefresh: Boolean = false) {
     errorMessage = null
     isReadmeOfflineCopy = false
 
     scope.launch {
       val cachedSnapshot = if (!forceRefresh) snapshotCache.loadRepoSnapshot(owner, repoName) else null
-      if (cachedSnapshot != null) {
-        repo = cachedSnapshot.value.repo
-        selectedBranch = cachedSnapshot.value.repo.defaultBranch ?: "main"
-        if (cachedSnapshot.value.branches.isNotEmpty()) {
-          branches = cachedSnapshot.value.branches
-        }
-        val cachedMd = cachedSnapshot.value.readme ?: readmeCache.load(owner, repoName)
-        if (!cachedMd.isNullOrBlank()) {
-          readmeText = cachedMd
-        }
-        isLoading = false
-        if (cachedSnapshot.isFresh) return@launch
-      } else {
-        isLoading = true
-      }
-
-      try {
-        val loaded = apiService.getRepository(owner, repoName)
-        repo = loaded
-        selectedBranch = loaded.defaultBranch ?: "main"
-        settingsRepository.addRecentRepo(loaded.fullName)
-
-        var resolvedReadme = readmeText
-        try {
-          val readme = apiService.getReadme(owner, repoName, ref = selectedBranch)
-          val decoded = GitHubFormatters.decodeBase64Content(readme.content)
-          readmeText = decoded.ifBlank { "El archivo README está vacío." }
-          if (decoded.isNotBlank()) {
-            resolvedReadme = decoded
-            readmeCache.save(owner, repoName, decoded)
+      SnapshotLoader.load(
+        cached = cachedSnapshot,
+        fetch = { fetchRepoSnapshot() },
+        save = { snapshotCache.saveRepoSnapshot(owner, repoName, it) }
+      ).collect { event ->
+        when (event) {
+          SnapshotLoader.Event.Loading -> isLoading = true
+          is SnapshotLoader.Event.Cached -> {
+            applyRepoSnapshot(event.value, fromCache = true)
+            isLoading = false
           }
-        } catch (_: Exception) {
-          val cached = readmeCache.load(owner, repoName)
-          if (cached != null) {
-            readmeText = cached
-            resolvedReadme = cached
-            isReadmeOfflineCopy = true
-          } else if (readmeText.isNullOrBlank()) {
-            readmeText = "Este repositorio no tiene README disponible."
+          is SnapshotLoader.Event.Fresh -> {
+            applyRepoSnapshot(event.value, fromCache = false)
+            isLoading = false
+          }
+          is SnapshotLoader.Event.Failed -> {
+            if (repo == null) {
+              val cached = readmeCache.load(owner, repoName)
+              if (cached != null) {
+                readmeText = cached
+                isReadmeOfflineCopy = true
+              }
+              errorMessage = event.message
+            }
+            isLoading = false
           }
         }
-
-        if (hasToken) {
-          try {
-            isStarred = apiService.isRepoStarred(owner, repoName).isSuccessful
-          } catch (_: Exception) { }
-          try {
-            isWatching = apiService.getRepoSubscription(owner, repoName).subscribed
-          } catch (_: Exception) {
-            isWatching = false
-          }
-        }
-
-        try {
-          branches = apiService.getBranches(owner, repoName)
-        } catch (_: Exception) { }
-
-        snapshotCache.saveRepoSnapshot(
-          owner = owner,
-          repo = repoName,
-          snapshot = CachedRepoSnapshot(
-            repo = loaded,
-            branches = branches,
-            readme = resolvedReadme
-          )
-        )
-      } catch (e: Exception) {
-        if (repo == null) {
-          val cached = readmeCache.load(owner, repoName)
-          if (cached != null) {
-            readmeText = cached
-            isReadmeOfflineCopy = true
-          }
-          errorMessage = GitHubFormatters.errorMessageSpanish(e)
-        }
-      } finally {
-        isLoading = false
       }
     }
   }
@@ -474,36 +484,49 @@ fun RepoDetailScreen(
       } else {
         null
       }
-      if (cachedFile != null) {
-        viewingFileSha = cachedFile.value.sha
-        viewingFileContent = cachedFile.value.content
-        isFileLoading = false
-        if (cachedFile.isFresh) return@launch
-      } else {
-        viewingFileContent = null
-        viewingFileSha = null
-        isFileLoading = true
-      }
-      try {
-        val response = apiService.getFileContent(owner, repoName, path, ref = selectedBranch)
-        viewingFileSha = response.sha
-        val decoded = GitHubFormatters.decodeBase64Content(response.content)
-        val displayText = decoded.ifBlank { "Archivo binario o no legible como texto." }
-        viewingFileContent = displayText
-        if (decoded.isNotBlank()) {
-          snapshotCache.saveFileContent(owner, repoName, selectedBranch, path, response.sha, displayText)
-          cachedFilesRevision++
+      SnapshotLoader.load(
+        cached = cachedFile,
+        fetch = {
+          val response = apiService.getFileContent(owner, repoName, path, ref = selectedBranch)
+          val decoded = GitHubFormatters.decodeBase64Content(response.content)
+          CachedFileContent(
+            sha = response.sha,
+            content = decoded.ifBlank { BINARY_FILE_PLACEHOLDER }
+          )
+        },
+        save = { file ->
+          if (file.content != BINARY_FILE_PLACEHOLDER) {
+            snapshotCache.saveFileContent(
+              owner, repoName, selectedBranch, path, file.sha, file.content
+            )
+            cachedFilesRevision++
+          }
+        },
+        errorMessage = { e ->
+          if (!isOnline) fileNotDownloadedMessage else GitHubFormatters.errorMessageSpanish(e)
         }
-      } catch (e: Exception) {
-        if (cachedFile == null) {
-          viewingFileContent = if (!isOnline) {
-            fileNotDownloadedMessage
-          } else {
-            GitHubFormatters.errorMessageSpanish(e)
+      ).collect { event ->
+        when (event) {
+          SnapshotLoader.Event.Loading -> {
+            viewingFileContent = null
+            viewingFileSha = null
+            isFileLoading = true
+          }
+          is SnapshotLoader.Event.Cached -> {
+            viewingFileSha = event.value.sha
+            viewingFileContent = event.value.content
+            isFileLoading = false
+          }
+          is SnapshotLoader.Event.Fresh -> {
+            viewingFileSha = event.value.sha
+            viewingFileContent = event.value.content
+            isFileLoading = false
+          }
+          is SnapshotLoader.Event.Failed -> {
+            viewingFileContent = event.message
+            isFileLoading = false
           }
         }
-      } finally {
-        isFileLoading = false
       }
     }
   }
@@ -535,22 +558,22 @@ fun RepoDetailScreen(
     commitsError = null
     scope.launch {
       val cached = if (!forceRefresh) snapshotCache.loadCommits(owner, repoName, branch) else null
-      SnapshotListLoader.load(
+      SnapshotLoader.load(
         cached = cached,
         fetch = { apiService.getCommits(owner, repoName, sha = branch) },
         save = { snapshotCache.saveCommits(owner, repoName, branch, it) }
       ).collect { event ->
         when (event) {
-          SnapshotListLoader.Event.Loading -> isCommitsLoading = true
-          is SnapshotListLoader.Event.Cached -> {
-            commits = event.items
+          SnapshotLoader.Event.Loading -> isCommitsLoading = true
+          is SnapshotLoader.Event.Cached -> {
+            commits = event.value
             isCommitsLoading = false
           }
-          is SnapshotListLoader.Event.Fresh -> {
-            commits = event.items
+          is SnapshotLoader.Event.Fresh -> {
+            commits = event.value
             isCommitsLoading = false
           }
-          is SnapshotListLoader.Event.Failed -> {
+          is SnapshotLoader.Event.Failed -> {
             commitsError = event.message
             isCommitsLoading = false
           }
@@ -563,23 +586,23 @@ fun RepoDetailScreen(
     issuesError = null
     scope.launch {
       val cached = if (!forceRefresh) snapshotCache.loadIssues(owner, repoName, state) else null
-      SnapshotListLoader.load(
+      SnapshotLoader.load(
         cached = cached,
         fetch = { apiService.getIssues(owner, repoName, state = state, perPage = 50) },
         save = { snapshotCache.saveIssues(owner, repoName, state, it) }
       ).collect { event ->
         when (event) {
-          SnapshotListLoader.Event.Loading -> isIssuesLoading = true
-          is SnapshotListLoader.Event.Cached -> {
-            issues = event.items
+          SnapshotLoader.Event.Loading -> isIssuesLoading = true
+          is SnapshotLoader.Event.Cached -> {
+            issues = event.value
             issueState = state
             isIssuesLoading = false
           }
-          is SnapshotListLoader.Event.Fresh -> {
-            issues = event.items
+          is SnapshotLoader.Event.Fresh -> {
+            issues = event.value
             issueState = state
             issuePage = 1
-            hasMoreIssues = event.items.size >= 50
+            hasMoreIssues = event.value.size >= 50
             isIssuesLoading = false
             if (repoLabels.isEmpty()) {
               try {
@@ -587,7 +610,7 @@ fun RepoDetailScreen(
               } catch (_: Exception) { }
             }
           }
-          is SnapshotListLoader.Event.Failed -> {
+          is SnapshotLoader.Event.Failed -> {
             issuesError = event.message
             isIssuesLoading = false
           }
@@ -624,22 +647,22 @@ fun RepoDetailScreen(
     actionsError = null
     scope.launch {
       val cached = if (!forceRefresh) snapshotCache.loadWorkflowRuns(owner, repoName) else null
-      SnapshotListLoader.load(
+      SnapshotLoader.load(
         cached = cached,
         fetch = { apiService.getWorkflowRuns(owner, repoName).workflowRuns },
         save = { snapshotCache.saveWorkflowRuns(owner, repoName, it) }
       ).collect { event ->
         when (event) {
-          SnapshotListLoader.Event.Loading -> isActionsLoading = true
-          is SnapshotListLoader.Event.Cached -> {
-            workflowRuns = event.items
+          SnapshotLoader.Event.Loading -> isActionsLoading = true
+          is SnapshotLoader.Event.Cached -> {
+            workflowRuns = event.value
             isActionsLoading = false
           }
-          is SnapshotListLoader.Event.Fresh -> {
-            workflowRuns = event.items
+          is SnapshotLoader.Event.Fresh -> {
+            workflowRuns = event.value
             isActionsLoading = false
           }
-          is SnapshotListLoader.Event.Failed -> {
+          is SnapshotLoader.Event.Failed -> {
             actionsError = event.message
             isActionsLoading = false
           }
@@ -652,22 +675,22 @@ fun RepoDetailScreen(
     releasesError = null
     scope.launch {
       val cached = if (!forceRefresh) snapshotCache.loadReleases(owner, repoName) else null
-      SnapshotListLoader.load(
+      SnapshotLoader.load(
         cached = cached,
         fetch = { apiService.getReleases(owner, repoName) },
         save = { snapshotCache.saveReleases(owner, repoName, it) }
       ).collect { event ->
         when (event) {
-          SnapshotListLoader.Event.Loading -> isReleasesLoading = true
-          is SnapshotListLoader.Event.Cached -> {
-            releases = event.items
+          SnapshotLoader.Event.Loading -> isReleasesLoading = true
+          is SnapshotLoader.Event.Cached -> {
+            releases = event.value
             isReleasesLoading = false
           }
-          is SnapshotListLoader.Event.Fresh -> {
-            releases = event.items
+          is SnapshotLoader.Event.Fresh -> {
+            releases = event.value
             isReleasesLoading = false
           }
-          is SnapshotListLoader.Event.Failed -> {
+          is SnapshotLoader.Event.Failed -> {
             releasesError = event.message
             isReleasesLoading = false
           }
@@ -2064,3 +2087,5 @@ private fun IssueRowCard(
     }
   }
 }
+
+private const val BINARY_FILE_PLACEHOLDER = "Archivo binario o no legible como texto."
