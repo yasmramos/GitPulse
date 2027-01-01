@@ -53,6 +53,21 @@ class StringResourceParityTest {
   }
 
   @Test
+  fun `the pull request sheet is fully translated`() {
+    val spanish = stringsFile("values").readText()
+    val english = stringsFile("en").readText()
+
+    val keys = Regex("""<string name="((?:pr_detail|common)_[^"]+)"""")
+      .findAll(spanish)
+      .map { it.groupValues[1] }
+      .toSet()
+
+    assertTrue("La hoja del PR debería usar recursos", keys.size >= 60)
+    val missing = keys.filterNot { english.contains("name=\"$it\"") }
+    assertEquals("Claves del PR sin traducción: $missing", emptyList<String>(), missing)
+  }
+
+  @Test
   fun `the inbox screen is fully translated`() {
     val spanish = stringsFile("values").readText()
     val english = stringsFile("en").readText()
