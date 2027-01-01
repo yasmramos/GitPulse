@@ -116,6 +116,37 @@ import com.example.ui.theme.GithubRed
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.launch
 
+/**
+ * Strings the sheet needs inside `scope.launch` blocks, where `stringResource` cannot be called.
+ * They are resolved once per composition, so a locale change recomposes them.
+ */
+private data class PrSheetMessages(
+  val prClosed: String,
+  val prReopened: String,
+  val conversationLocked: String,
+  val conversationUnlocked: String,
+  val markedReady: String,
+  val undoDraftFailed: String,
+  val branchUpdated: String,
+  val branchUpdateFailed: String,
+  val errorCode: String,
+  val updateFailed: String,
+  val commentPublished: String,
+  val commentUpdated: String,
+  val commentDeleted: String,
+  val deleteFailed: String,
+  val labelsUpdated: String,
+  val metaUpdated: String,
+  val prUpdated: String,
+  val reviewApproved: String,
+  val reviewChanges: String,
+  val reviewPublished: String,
+  val reviewRequested: String,
+  val inlineCommentPublished: String,
+  val replyPublished: String,
+  val diffUnavailable: String
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PullRequestDetailSheet(
@@ -134,6 +165,32 @@ fun PullRequestDetailSheet(
   val context = LocalContext.current
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val scope = rememberCoroutineScope()
+  val messages = PrSheetMessages(
+    prClosed = stringResource(R.string.pr_detail_pr_closed),
+    prReopened = stringResource(R.string.pr_detail_pr_reopened),
+    conversationLocked = stringResource(R.string.pr_detail_conversation_locked),
+    conversationUnlocked = stringResource(R.string.pr_detail_conversation_unlocked),
+    markedReady = stringResource(R.string.pr_detail_marked_ready),
+    undoDraftFailed = stringResource(R.string.pr_detail_undo_draft_failed),
+    branchUpdated = stringResource(R.string.pr_detail_branch_updated),
+    branchUpdateFailed = stringResource(R.string.pr_detail_branch_update_failed),
+    errorCode = stringResource(R.string.pr_detail_error_code),
+    updateFailed = stringResource(R.string.pr_detail_update_failed),
+    commentPublished = stringResource(R.string.pr_detail_comment_published),
+    commentUpdated = stringResource(R.string.pr_detail_comment_updated),
+    commentDeleted = stringResource(R.string.pr_detail_comment_deleted),
+    deleteFailed = stringResource(R.string.pr_detail_delete_failed),
+    labelsUpdated = stringResource(R.string.pr_detail_labels_updated),
+    metaUpdated = stringResource(R.string.pr_detail_meta_updated),
+    prUpdated = stringResource(R.string.pr_detail_pr_updated),
+    reviewApproved = stringResource(R.string.pr_detail_review_approved),
+    reviewChanges = stringResource(R.string.pr_detail_review_changes),
+    reviewPublished = stringResource(R.string.pr_detail_review_published),
+    reviewRequested = stringResource(R.string.pr_detail_review_requested),
+    inlineCommentPublished = stringResource(R.string.pr_detail_inline_comment_published),
+    replyPublished = stringResource(R.string.pr_detail_reply_published),
+    diffUnavailable = stringResource(R.string.pr_detail_diff_unavailable)
+  )
 
   var selectedPrTab by remember(issue.id) { mutableIntStateOf(0) }
   var prDetail by remember(issue.id) { mutableStateOf<GitHubPullRequestDetail?>(null) }
@@ -218,7 +275,7 @@ fun PullRequestDetailSheet(
         append("Archivo: ${file.filename} (${file.status}, +${file.additions} -${file.deletions})\n")
         file.patch?.take(600)?.let { append(it).append("\n\n") }
       }
-    }.ifBlank { "No se pudieron obtener fragmentos diff." }
+    }.ifBlank { messages.diffUnavailable }
 
     scope.launch {
       aiRepository.reviewPullRequestStream(
@@ -243,7 +300,7 @@ fun PullRequestDetailSheet(
         onStateChanged(updated.state)
         Toast.makeText(
           context,
-          if (updated.state == "closed") "PR cerrado" else "PR reabierto",
+          if (updated.state == "closed") messages.prClosed else messages.prReopened,
           Toast.LENGTH_SHORT
         ).show()
       } catch (e: Exception) {
@@ -274,10 +331,10 @@ fun PullRequestDetailSheet(
             else -> GithubRed
           }
           val badgeLabel = when {
-            isMerged -> "Mergeado"
-            prDetail?.isDraft == true -> "Draft"
-            currentState == "open" -> "Abierto"
-            else -> "Cerrado"
+            isMerged -> stringResource(R.string.pr_detail_state_merged)
+            prDetail?.isDraft == true -> stringResource(R.string.pr_detail_state_draft)
+            currentState == "open" -> stringResource(R.string.pr_detail_state_open)
+            else -> stringResource(R.string.pr_detail_state_closed)
           }
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Surface(shape = CircleShape, color = badgeColor.copy(alpha = 0.2f)) {
@@ -339,11 +396,11 @@ fun PullRequestDetailSheet(
                         )
                         Toast.makeText(
                           context,
-                          if (isLocked) "Conversación bloqueada" else "Conversación desbloqueada",
+                          if (isLocked) messages.conversationLocked else messages.conversationUnlocked,
                           Toast.LENGTH_SHORT
                         ).show()
                       } else {
-                        Toast.makeText(context, "No se pudo actualizar (${resp.code()})", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, String.format(messages.updateFailed, resp.code()), Toast.LENGTH_SHORT).show()
                       }
                     } catch (e: Exception) {
                       Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
@@ -365,7 +422,7 @@ fun PullRequestDetailSheet(
             IconButton(
               onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(issue.htmlUrl))) }
             ) {
-              Icon(Icons.Default.OpenInBrowser, contentDescription = "Abrir PR en GitHub")
+              Icon(Icons.Default.OpenInBrowser, contentDescription = stringResource(R.string.pr_detail_open_in_github))
             }
           }
         }
@@ -499,7 +556,7 @@ fun PullRequestDetailSheet(
               Spacer(modifier = Modifier.width(8.dp))
               Text(
                 when (aiReviewState) {
-                  AiUiState.Loading, is AiUiState.Streaming -> "Revisando cambios con Gemini…"
+                  AiUiState.Loading, is AiUiState.Streaming -> stringResource(R.string.pr_detail_ai_reviewing)
                   else -> stringResource(R.string.ai_review_pr)
                 }
               )
@@ -559,11 +616,11 @@ fun PullRequestDetailSheet(
                           )
                           if (resp.errors.isNullOrEmpty()) {
                             prDetail = prDetail?.copy(isDraft = false)
-                            Toast.makeText(context, "PR marcado como listo para revisión", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, messages.markedReady, Toast.LENGTH_SHORT).show()
                           } else {
                             Toast.makeText(
                               context,
-                              resp.errors.firstOrNull()?.message ?: "No se pudo quitar el estado Draft",
+                              resp.errors.firstOrNull()?.message ?: messages.undoDraftFailed,
                               Toast.LENGTH_SHORT
                             ).show()
                           }
@@ -604,14 +661,14 @@ fun PullRequestDetailSheet(
                             request = UpdatePullBranchRequest(expectedHeadSha = headSha)
                           )
                           if (resp.isSuccessful) {
-                            Toast.makeText(context, "Rama del PR actualizada", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, messages.branchUpdated, Toast.LENGTH_SHORT).show()
                             try {
                               val refreshed = apiService.getPullRequestDetail(owner, repoName, issue.number)
                               prDetail = refreshed
                               checkRuns = apiService.getCheckRuns(owner, repoName, refreshed.head.sha).checkRuns
                             } catch (_: Exception) { }
                           } else {
-                            val hint = if (resp.code() == 422) "No se pudo actualizar (posible conflicto o ya al día)" else "Error ${resp.code()}"
+                            val hint = if (resp.code() == 422) messages.branchUpdateFailed else String.format(messages.errorCode, resp.code())
                             Toast.makeText(context, hint, Toast.LENGTH_SHORT).show()
                           }
                         } catch (e: Exception) {
@@ -698,7 +755,7 @@ fun PullRequestDetailSheet(
             )
 
             when (val st = aiReviewState) {
-              is AiUiState.Loading -> LinearAiNotice("Analizando diff y contexto del PR…")
+              is AiUiState.Loading -> LinearAiNotice(stringResource(R.string.pr_detail_ai_analyzing))
               is AiUiState.Streaming -> Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)),
@@ -720,13 +777,13 @@ fun PullRequestDetailSheet(
             if (!currentBody.isNullOrBlank()) {
               MarkdownView(content = currentBody.orEmpty())
             } else {
-              Text("Sin descripción.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              Text(stringResource(R.string.pr_detail_no_description), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Text("Comentarios (${comments.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             if (comments.isEmpty()) {
-              Text("Aún no hay comentarios.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              Text(stringResource(R.string.pr_detail_no_comments), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
               comments.forEach { c ->
                 Card(
@@ -745,7 +802,7 @@ fun PullRequestDetailSheet(
                         Spacer(modifier = Modifier.width(6.dp))
                       }
                       Text(
-                        text = "@${c.user?.login ?: "usuario"} · ${GitHubFormatters.formatRelativeTime(c.createdAt)}",
+                        text = "@${c.user?.login ?: stringResource(R.string.pr_detail_fallback_user)} · ${GitHubFormatters.formatRelativeTime(c.createdAt)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                       )
@@ -788,7 +845,7 @@ fun PullRequestDetailSheet(
                 OutlinedTextField(
                   value = newComment,
                   onValueChange = { newComment = it },
-                  placeholder = { Text("Comentar en este PR…") },
+                  placeholder = { Text(stringResource(R.string.pr_detail_comment_placeholder)) },
                   maxLines = 3,
                   modifier = Modifier.weight(1f)
                 )
@@ -803,7 +860,7 @@ fun PullRequestDetailSheet(
                         comments = comments + created
                         newComment = ""
                         onCommentPosted()
-                        Toast.makeText(context, "Comentario publicado", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, messages.commentPublished, Toast.LENGTH_SHORT).show()
                       } catch (e: Exception) {
                         Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
                       } finally {
@@ -814,7 +871,7 @@ fun PullRequestDetailSheet(
                   enabled = !isSendingComment && newComment.isNotBlank(),
                   modifier = Modifier.size(48.dp)
                 ) {
-                  Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Publicar comentario")
+                  Icon(Icons.AutoMirrored.Filled.Send, contentDescription = stringResource(R.string.pr_detail_publish_comment))
                 }
               }
             }
@@ -823,7 +880,7 @@ fun PullRequestDetailSheet(
           selectedPrTab == 1 -> {
             if (prFiles.isEmpty()) {
               Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                Text("No hay archivos modificados disponibles.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.pr_detail_no_files), color = MaterialTheme.colorScheme.onSurfaceVariant)
               }
             } else {
               LazyColumn(
@@ -854,7 +911,7 @@ fun PullRequestDetailSheet(
             when {
               isChecksLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
               checkRuns.isEmpty() -> Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                Text("No se reportaron checks de CI para este commit.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.pr_detail_no_checks), color = MaterialTheme.colorScheme.onSurfaceVariant)
               }
               else -> LazyColumn(
                 modifier = Modifier
@@ -864,9 +921,9 @@ fun PullRequestDetailSheet(
               ) {
                 items(checkRuns, key = { it.id }) { check ->
                   val (icon, tint, statusLabel) = when {
-                    check.status != "completed" -> Triple(Icons.Default.Schedule, GithubAmber, "En progreso")
-                    check.conclusion == "success" -> Triple(Icons.Default.CheckCircle, GithubGreenLight, "Éxito")
-                    check.conclusion == "failure" || check.conclusion == "timed_out" -> Triple(Icons.Default.Cancel, GithubRed, "Fallo")
+                    check.status != "completed" -> Triple(Icons.Default.Schedule, GithubAmber, stringResource(R.string.pr_detail_check_running))
+                    check.conclusion == "success" -> Triple(Icons.Default.CheckCircle, GithubGreenLight, stringResource(R.string.pr_detail_check_success))
+                    check.conclusion == "failure" || check.conclusion == "timed_out" -> Triple(Icons.Default.Cancel, GithubRed, stringResource(R.string.pr_detail_check_failed))
                     else -> Triple(Icons.Default.Schedule, MaterialTheme.colorScheme.onSurfaceVariant, check.conclusion ?: check.status)
                   }
                   Card(
@@ -892,7 +949,7 @@ fun PullRequestDetailSheet(
                         Text(statusLabel, style = MaterialTheme.typography.bodySmall, color = tint)
                       }
                       if (!check.htmlUrl.isNullOrBlank()) {
-                        Icon(Icons.Default.OpenInBrowser, contentDescription = "Ver check", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.OpenInBrowser, contentDescription = stringResource(R.string.pr_detail_view_check), tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                       }
                     }
                   }
@@ -904,7 +961,7 @@ fun PullRequestDetailSheet(
           selectedPrTab == 3 -> {
             if (prCommits.isEmpty()) {
               Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                Text("No hay commits disponibles para este PR.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.pr_detail_no_commits), color = MaterialTheme.colorScheme.onSurfaceVariant)
               }
             } else {
               LazyColumn(
@@ -943,7 +1000,7 @@ fun PullRequestDetailSheet(
                           overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(3.dp))
-                        val author = c.author?.login ?: c.commit.author?.name ?: "autor"
+                        val author = c.author?.login ?: c.commit.author?.name ?: stringResource(R.string.pr_detail_fallback_author)
                         val rel = GitHubFormatters.formatRelativeTime(c.commit.author?.date)
                         Text(
                           text = "$author${if (rel.isNotEmpty()) " · $rel" else ""}",
@@ -979,9 +1036,9 @@ fun PullRequestDetailSheet(
       apiService = apiService,
       onSubmitted = { event ->
         val msg = when (event) {
-          "APPROVE" -> "PR aprobado"
-          "REQUEST_CHANGES" -> "Cambios solicitados"
-          else -> "Revisión publicada"
+          "APPROVE" -> messages.reviewApproved
+          "REQUEST_CHANGES" -> messages.reviewChanges
+          else -> messages.reviewPublished
         }
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
       },
@@ -1016,7 +1073,7 @@ fun PullRequestDetailSheet(
       onSaved = { updated ->
         currentLabels = updated
         onLabelsUpdated(updated)
-        Toast.makeText(context, "Etiquetas actualizadas", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, messages.labelsUpdated, Toast.LENGTH_SHORT).show()
       },
       onDismiss = { showLabelsDialog = false }
     )
@@ -1034,7 +1091,7 @@ fun PullRequestDetailSheet(
         currentAssignees = updated.assignees
         currentMilestone = updated.milestone
         onMetaUpdated(updated)
-        Toast.makeText(context, "Asignados y milestone actualizados", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, messages.metaUpdated, Toast.LENGTH_SHORT).show()
       },
       onDismiss = { showMetaDialog = false }
     )
@@ -1053,7 +1110,7 @@ fun PullRequestDetailSheet(
         currentBody = updated.body
         prDetail = prDetail?.copy(title = updated.title, body = updated.body)
         onMetaUpdated(updated)
-        Toast.makeText(context, "PR actualizado", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, messages.prUpdated, Toast.LENGTH_SHORT).show()
       },
       onDismiss = { showEditPrDialog = false }
     )
@@ -1067,7 +1124,7 @@ fun PullRequestDetailSheet(
       apiService = apiService,
       onSaved = { updated ->
         comments = comments.map { if (it.id == updated.id) updated else it }
-        Toast.makeText(context, "Comentario actualizado", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, messages.commentUpdated, Toast.LENGTH_SHORT).show()
       },
       onDismiss = { editingComment = null }
     )
@@ -1077,7 +1134,7 @@ fun PullRequestDetailSheet(
     AlertDialog(
       onDismissRequest = { deletingComment = null },
       title = { Text(stringResource(R.string.delete_comment)) },
-      text = { Text("¿Eliminar este comentario de forma permanente?") },
+      text = { Text(stringResource(R.string.pr_detail_delete_comment_confirm)) },
       confirmButton = {
         Button(
           onClick = {
@@ -1087,19 +1144,19 @@ fun PullRequestDetailSheet(
                 val resp = apiService.deleteIssueComment(owner, repoName, target.id)
                 if (resp.isSuccessful) {
                   comments = comments.filterNot { it.id == target.id }
-                  Toast.makeText(context, "Comentario eliminado", Toast.LENGTH_SHORT).show()
+                  Toast.makeText(context, messages.commentDeleted, Toast.LENGTH_SHORT).show()
                 } else {
-                  Toast.makeText(context, "No se pudo eliminar (${resp.code()})", Toast.LENGTH_SHORT).show()
+                  Toast.makeText(context, String.format(messages.deleteFailed, resp.code()), Toast.LENGTH_SHORT).show()
                 }
               } catch (e: Exception) {
                 Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
               }
             }
           }
-        ) { Text("Eliminar") }
+        ) { Text(stringResource(R.string.common_delete)) }
       },
       dismissButton = {
-        TextButton(onClick = { deletingComment = null }) { Text("Cancelar") }
+        TextButton(onClick = { deletingComment = null }) { Text(stringResource(R.string.common_cancel)) }
       }
     )
   }
@@ -1111,7 +1168,11 @@ fun PullRequestDetailSheet(
       prNumber = issue.number,
       apiService = apiService,
       onRequested = { list ->
-        Toast.makeText(context, "Revisión solicitada a ${list.joinToString(", ") { "@$it" }}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(
+          context,
+          String.format(messages.reviewRequested, list.joinToString(", ") { "@$it" }),
+          Toast.LENGTH_SHORT
+        ).show()
       },
       onDismiss = { showReviewersDialog = false }
     )
@@ -1135,7 +1196,7 @@ fun PullRequestDetailSheet(
           OutlinedTextField(
             value = inlineDraftText,
             onValueChange = { inlineDraftText = it },
-            placeholder = { Text("Escribe tu comentario de revisión…") },
+            placeholder = { Text(stringResource(R.string.pr_detail_review_comment_placeholder)) },
             minLines = 3,
             maxLines = 6,
             modifier = Modifier
@@ -1167,7 +1228,7 @@ fun PullRequestDetailSheet(
                 reviewComments = reviewComments + created
                 inlineDraftTarget = null
                 inlineDraftText = ""
-                Toast.makeText(context, "Comentario inline publicado", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, messages.inlineCommentPublished, Toast.LENGTH_SHORT).show()
               } catch (e: Exception) {
                 Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
               } finally {
@@ -1178,7 +1239,10 @@ fun PullRequestDetailSheet(
           enabled = !isSendingInlineComment && inlineDraftText.isNotBlank(),
           modifier = Modifier.testTag("submit_inline_comment_btn")
         ) {
-          Text(if (isSendingInlineComment) "Enviando…" else "Publicar")
+          Text(
+                  if (isSendingInlineComment) stringResource(R.string.pr_detail_sending)
+                  else stringResource(R.string.pr_detail_publish)
+                )
         }
       },
       dismissButton = {
@@ -1186,7 +1250,7 @@ fun PullRequestDetailSheet(
           onClick = { inlineDraftTarget = null },
           enabled = !isSendingInlineComment
         ) {
-          Text("Cancelar")
+          Text(stringResource(R.string.common_cancel))
         }
       }
     )
@@ -1195,7 +1259,14 @@ fun PullRequestDetailSheet(
   replyingReviewComment?.let { parentComment ->
     AlertDialog(
       onDismissRequest = { if (!isSendingReviewReply) replyingReviewComment = null },
-      title = { Text("Responder a @${parentComment.user?.login ?: "revisor"}") },
+      title = {
+        Text(
+          String.format(
+            stringResource(R.string.pr_detail_reply_to),
+            parentComment.user?.login ?: stringResource(R.string.pr_detail_fallback_reviewer)
+          )
+        )
+      },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Text(
@@ -1207,7 +1278,7 @@ fun PullRequestDetailSheet(
           OutlinedTextField(
             value = replyReviewText,
             onValueChange = { replyReviewText = it },
-            placeholder = { Text("Escribe tu respuesta al hilo…") },
+            placeholder = { Text(stringResource(R.string.pr_detail_reply_placeholder)) },
             minLines = 2,
             maxLines = 5,
             modifier = Modifier
@@ -1235,7 +1306,7 @@ fun PullRequestDetailSheet(
                 reviewComments = reviewComments + created
                 replyingReviewComment = null
                 replyReviewText = ""
-                Toast.makeText(context, "Respuesta publicada", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, messages.replyPublished, Toast.LENGTH_SHORT).show()
               } catch (e: Exception) {
                 Toast.makeText(context, GitHubFormatters.errorMessageSpanish(e), Toast.LENGTH_SHORT).show()
               } finally {
@@ -1245,12 +1316,15 @@ fun PullRequestDetailSheet(
           },
           modifier = Modifier.testTag("submit_reply_review_btn")
         ) {
-          Text(if (isSendingReviewReply) "Enviando…" else "Responder")
+          Text(
+                  if (isSendingReviewReply) stringResource(R.string.pr_detail_sending)
+                  else stringResource(R.string.reply_comment)
+                )
         }
       },
       dismissButton = {
         TextButton(onClick = { replyingReviewComment = null }, enabled = !isSendingReviewReply) {
-          Text("Cancelar")
+          Text(stringResource(R.string.common_cancel))
         }
       }
     )
@@ -1342,7 +1416,8 @@ internal fun DiffFileCard(
         }
         Icon(
           imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-          contentDescription = if (expanded) "Ocultar diff" else "Mostrar diff",
+          contentDescription = if (expanded) stringResource(R.string.pr_detail_hide_diff)
+        else stringResource(R.string.pr_detail_show_diff),
           tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
       }
@@ -1351,7 +1426,7 @@ internal fun DiffFileCard(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         if (file.patch.isNullOrBlank()) {
           Text(
-            text = "Sin vista previa de diff (archivo binario o demasiado grande).",
+            text = stringResource(R.string.pr_detail_no_diff_preview),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(12.dp)
@@ -1359,7 +1434,7 @@ internal fun DiffFileCard(
         } else {
           if (onLineClick != null) {
             Text(
-              text = "Toca una línea añadida o de contexto para añadir un comentario inline.",
+              text = stringResource(R.string.pr_detail_inline_hint),
               style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -1442,6 +1517,8 @@ internal fun DiffFileCard(
             )
             val suggestionRegex = remember { Regex("```suggestion\\s*\\n([\\s\\S]*?)```") }
             val localContext = LocalContext.current
+            val suggestionClipLabel = stringResource(R.string.pr_detail_suggestion_clip)
+            val suggestionCopied = stringResource(R.string.pr_detail_suggestion_copied)
             reviewComments.forEach { rc ->
               val isReply = rc.inReplyToId != null
               val suggestionMatch = suggestionRegex.find(rc.body)
@@ -1456,12 +1533,13 @@ internal fun DiffFileCard(
               ) {
                 Column(modifier = Modifier.padding(10.dp)) {
                   val lineNum = rc.line ?: rc.originalLine
+                  val lineLabel = stringResource(R.string.pr_detail_line)
                   val rel = GitHubFormatters.formatRelativeTime(rc.createdAt)
                   Text(
                     text = buildString {
                       if (isReply) append("↳ ")
-                      append("@${rc.user?.login ?: "revisor"}")
-                      if (lineNum != null) append(" · línea $lineNum")
+                      append("@" + (rc.user?.login ?: stringResource(R.string.pr_detail_fallback_reviewer)))
+                      if (lineNum != null) append(" · " + String.format(lineLabel, lineNum))
                       if (rel.isNotEmpty()) append(" · $rel")
                     },
                     style = MaterialTheme.typography.labelSmall,
@@ -1481,8 +1559,8 @@ internal fun DiffFileCard(
                         TextButton(
                           onClick = {
                             val clip = localContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clip.setPrimaryClip(ClipData.newPlainText("Sugerencia", suggestedCode))
-                            Toast.makeText(localContext, "Sugerencia copiada", Toast.LENGTH_SHORT).show()
+                            clip.setPrimaryClip(ClipData.newPlainText(suggestionClipLabel, suggestedCode))
+                            Toast.makeText(localContext, suggestionCopied, Toast.LENGTH_SHORT).show()
                           },
                           modifier = Modifier.testTag("copy_suggestion_btn_${rc.id}")
                         ) {
